@@ -33,6 +33,9 @@ Thumbs.db
 
 # ==================== CLI 运行输出 ====================
 extract_agent_output/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
 
 # ==================== 环境变量 & 密钥 ====================
 .env
@@ -55,4 +58,5 @@ config.yaml
 
 # ==================== no_upload_files ====================
 no_upload/
+data_20261207/
 .claude

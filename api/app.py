@@ -19,11 +19,14 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 
+from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from prometheus_client import make_asgi_app
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from .compare_routes import compare_router
 from .metrics import ACTIVE_REQUESTS, REQUEST_COUNT, REQUEST_DURATION
 from .redis_client import RedisManager
 from .routes import router, set_redis
@@ -67,7 +70,7 @@ class APIKeyMiddleware(BaseHTTPMiddleware):
         if not _API_KEY:
             return await call_next(request)
 
-        if request.url.path in _AUTH_SKIP_PATHS:
+        if request.url.path in _AUTH_SKIP_PATHS or request.url.path.startswith("/ui"):
             return await call_next(request)
 
         auth_header = request.headers.get("Authorization", "")
@@ -172,3 +175,8 @@ app.add_middleware(
 )
 
 app.include_router(router)
+app.include_router(compare_router)
+
+_WEB_DIR = Path(__file__).resolve().parents[1] / "web"
+if _WEB_DIR.exists():
+    app.mount("/ui", StaticFiles(directory=str(_WEB_DIR), html=True), name="ui")

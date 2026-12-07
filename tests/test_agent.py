@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch, PropertyMock
 import pytest
 
 from extract_agent.agent.agent import ReviewAnalysisAgent
-from extract_agent.agent.react_loop import TOKEN_LIMIT_MARKER
 from extract_agent.tools.base_tool import ToolResult
 from extract_agent.llm_service.models import LLMResponse, SkillPrompt
 
@@ -144,43 +143,25 @@ class TestExecuteTool:
 # ══════════════════════════════════════════════════
 
 class TestRun:
-    def test_agent_mode_basic(self):
-        """Agent 模式基本流程"""
+    def test_pipeline_mode_basic(self):
+        """默认模式走确定性管线"""
         agent = _make_agent()
-        agent._react_loop = MagicMock()
-        agent._react_loop.run.return_value = "分析总结"
+        agent._fast_path = MagicMock()
+        agent._fast_path.run_fast.return_value = {
+            "analysis_complete": True,
+            "keywords": [{"keyword": "好", "score": 0.9}],
+            "sentiment": {"label": "positive"},
+            "original_text": "好评",
+        }
+        result = agent.run("好评")
 
-        with patch("extract_agent.agent.agent.assemble_result_from_memory") as mock_assemble:
-            mock_assemble.return_value = {
-                "analysis_complete": True,
-                "keywords": [{"keyword": "好", "score": 0.9}],
-                "sentiment": {"label": "positive"},
-                "original_text": "好评",
-            }
-            result = agent.run("好评")
-
-        assert result["mode"] in ("agent-native", "agent-prompt")
+        assert result["mode"] == "fast"
         assert result["analysis_complete"] is True
         assert "trace_id" in result
         assert "elapsed_ms" in result
 
-    def test_token_limit_fallback_to_fast(self):
-        """Token 超限时降级到 fast 模式"""
-        agent = _make_agent()
-        agent._react_loop = MagicMock()
-        agent._react_loop.run.return_value = TOKEN_LIMIT_MARKER
-        agent._fast_path = MagicMock()
-        agent._fast_path.run_fast.return_value = {
-            "analysis_complete": True, "keywords": [], "sentiment": None,
-        }
-
-        result = agent.run("好评")
-
-        assert result["mode"] == "agent-native-fallback-fast"
-        assert "warnings" in result
-
     def test_fast_path_mode(self):
-        """use_fast_path=True 时走快速路径"""
+        """use_fast_path=True 时直接走快速路径"""
         agent = _make_agent()
         agent._fast_path = MagicMock()
         agent._fast_path.run_fast.return_value = {
@@ -193,26 +174,25 @@ class TestRun:
         assert "trace_id" in result
 
     def test_with_reflection(self):
-        """启用反思时执行反思逻辑"""
+        """启用反思时执行反思补抽逻辑"""
         agent = _make_agent(enable_reflection=True)
-        agent._react_loop = MagicMock()
-        agent._react_loop.run.return_value = "总结"
+        agent._fast_path = MagicMock()
+        base_result = {
+            "analysis_complete": True,
+            "keywords": [{"keyword": "好", "score": 0.9}],
+            "sentiment": {"label": "positive"},
+            "original_text": "好评",
+        }
+        agent._fast_path.run_fast.return_value = base_result
         agent._reflector = MagicMock()
+        agent._code_level_reflection = MagicMock(return_value=(
+            base_result,
+            [{"passed": True, "type": "code_level"}],
+        ))
 
-        with patch("extract_agent.agent.agent.assemble_result_from_memory") as mock_assemble:
-            mock_assemble.return_value = {
-                "analysis_complete": True,
-                "keywords": [{"keyword": "好", "score": 0.9}],
-                "sentiment": {"label": "positive"},
-                "original_text": "好评",
-            }
-            agent._code_level_reflection = MagicMock(return_value=(
-                mock_assemble.return_value,
-                [{"passed": True, "type": "code_level"}],
-            ))
+        result = agent.run("好评")
 
-            result = agent.run("好评")
-
+        assert result["mode"] == "pipeline-reflect"
         assert "reflection" in result
         assert result["reflection"]["total_rounds"] == 1
 
@@ -225,78 +205,52 @@ class TestRunStream:
     def test_event_sequence(self):
         """流式模式的完整事件序列"""
         agent = _make_agent()
-        agent._react_loop = MagicMock()
-        agent._react_loop.run_stream.return_value = iter([
-            {"type": "step_start", "step": 1},
-            {"type": "token", "content": "分析"},
-            {"type": "final_summary", "content": "分析完成"},
-        ])
-
-        with patch("extract_agent.agent.agent.assemble_result_from_memory") as mock_assemble:
-            mock_assemble.return_value = {
+        agent._fast_path = MagicMock()
+        agent._fast_path.run_fast_stream.return_value = iter([
+            {"type": "step_start", "step_name": "text_preprocess"},
+            {"type": "step_done", "step_name": "text_preprocess", "success": True},
+            {"type": "result", "data": {
                 "analysis_complete": True,
                 "keywords": [],
                 "sentiment": None,
                 "original_text": "好评",
-            }
-            events = list(agent.run_stream("好评"))
+            }},
+        ])
+        events = list(agent.run_stream("好评"))
 
         types = [e["type"] for e in events]
         assert types[0] == "start"
         assert "step_start" in types
-        assert "token" in types
-        assert "final_summary" in types
+        assert "step_done" in types
         assert "result" in types
         assert types[-1] == "done"
 
     def test_stream_with_reflection(self):
         """流式模式下包含反思事件"""
         agent = _make_agent(enable_reflection=True)
-        agent._react_loop = MagicMock()
-        agent._react_loop.run_stream.return_value = iter([
-            {"type": "final_summary", "content": "总结"},
+        base_result = {
+            "analysis_complete": True,
+            "keywords": [{"keyword": "好", "score": 0.9}],
+            "sentiment": {"label": "positive"},
+            "original_text": "好评",
+        }
+        agent._fast_path = MagicMock()
+        agent._fast_path.run_fast_stream.return_value = iter([
+            {"type": "result", "data": base_result},
         ])
         agent._reflector = MagicMock()
+        agent._code_level_reflection = MagicMock(return_value=(
+            base_result,
+            [{"passed": True}],
+        ))
 
-        with patch("extract_agent.agent.agent.assemble_result_from_memory") as mock_assemble:
-            mock_assemble.return_value = {
-                "analysis_complete": True,
-                "keywords": [{"keyword": "好", "score": 0.9}],
-                "sentiment": {"label": "positive"},
-                "original_text": "好评",
-            }
-            agent._code_level_reflection = MagicMock(return_value=(
-                mock_assemble.return_value,
-                [{"passed": True}],
-            ))
-
-            events = list(agent.run_stream("好评"))
+        events = list(agent.run_stream("好评"))
 
         types = [e["type"] for e in events]
         assert "reflection_start" in types
         assert "reflection_done" in types
         result_event = next(e for e in events if e["type"] == "result")
         assert "reflection" in result_event["data"]
-
-    def test_stream_token_limit_fallback(self):
-        """流式模式下 token 超限降级"""
-        agent = _make_agent()
-        agent._react_loop = MagicMock()
-        agent._react_loop.run_stream.return_value = iter([
-            {"type": "error", "content": TOKEN_LIMIT_MARKER},
-        ])
-        agent._fast_path = MagicMock()
-        agent._fast_path.run_fast.return_value = {
-            "analysis_complete": True, "keywords": [], "sentiment": None,
-        }
-
-        events = list(agent.run_stream("好评"))
-
-        types = [e["type"] for e in events]
-        assert "result" in types
-        assert types[-1] == "done"
-        result_event = next(e for e in events if e["type"] == "result")
-        assert result_event["data"]["mode"] == "agent-stream-fallback-fast"
 
     def test_stream_offline_mode(self):
         """offline 模式下流式直接返回结果"""
@@ -416,11 +370,9 @@ class TestCodeLevelReflection:
                 {"keyword": "评", "score": 0.8},
             ],
         }
-        from extract_agent.agent.memory import AgentMemory
-        memory = AgentMemory(system_prompt="sys")
         trace = []
 
-        updated, history = agent._code_level_reflection(result, memory, trace, time.time())
+        updated, history = agent._code_level_reflection(result, trace, time.time())
 
         assert len(history) == 1
         assert history[0]["passed"] is True
@@ -442,11 +394,9 @@ class TestCodeLevelReflection:
             "original_text": "这个质量很好",
             "keywords": [],
         }
-        from extract_agent.agent.memory import AgentMemory
-        memory = AgentMemory(system_prompt="sys")
         trace = []
 
-        updated, history = agent._code_level_reflection(result, memory, trace, time.time())
+        updated, history = agent._code_level_reflection(result, trace, time.time())
 
         mock_reflector.reflect.assert_called()
         assert any(h.get("type") == "llm_supplement" for h in history)
@@ -463,11 +413,9 @@ class TestCodeLevelReflection:
                 {"keyword": "低分", "score": 0.3},
             ],
         }
-        from extract_agent.agent.memory import AgentMemory
-        memory = AgentMemory(system_prompt="sys")
         trace = []
 
-        updated, history = agent._code_level_reflection(result, memory, trace, time.time())
+        updated, history = agent._code_level_reflection(result, trace, time.time())
 
         kw_names = [kw["keyword"] for kw in updated["keywords"]]
         assert "低分" not in kw_names

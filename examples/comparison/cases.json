@@ -1,0 +1,48 @@
+[
+  {
+    "id": "Q01",
+    "question": "比较商品A和B在充电、续航方面的评论数量和负面占比。",
+    "plan": {
+      "status": "ready",
+      "product_ids": [
+        "A",
+        "B"
+      ],
+      "aspects": [
+        "充电",
+        "续航"
+      ],
+      "focus": "overview"
+    }
+  },
+  {
+    "id": "Q02",
+    "question": "商品A和B的充电问题分别出现在什么条件下？给出原文。",
+    "plan": {
+      "status": "ready",
+      "product_ids": [
+        "A",
+        "B"
+      ],
+      "aspects": [
+        "充电"
+      ],
+      "focus": "conditions"
+    }
+  },
+  {
+    "id": "Q03",
+    "question": "对比商品A和B的续航评价，列出正反观点和原文证据。",
+    "plan": {
+      "status": "ready",
+      "product_ids": [
+        "A",
+        "B"
+      ],
+      "aspects": [
+        "续航"
+      ],
+      "focus": "evidence"
+    }
+  }
+]

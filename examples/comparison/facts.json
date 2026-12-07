@@ -1,0 +1,252 @@
+{
+  "[\"A\", \"001\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "充电半小时就发烫",
+        "opinion": "发烫",
+        "condition": "半小时",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "续航",
+        "polarity": "positive",
+        "quote": "续航能撑一天",
+        "opinion": "能撑一天",
+        "condition": "",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"A\", \"002\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "positive",
+        "quote": "充电不发热",
+        "opinion": "不发热",
+        "condition": "",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "续航",
+        "polarity": "neutral",
+        "quote": "续航实测8小时",
+        "opinion": "实测8小时",
+        "condition": "",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"A\", \"003\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "快充时机身烫手",
+        "opinion": "烫手",
+        "condition": "快充时",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "充电",
+        "polarity": "positive",
+        "quote": "改用慢充后没有发热",
+        "opinion": "没有发热",
+        "condition": "改用慢充后",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"A\", \"004\"]": {
+    "facts": []
+  },
+  "[\"A\", \"005\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "旧手机充电很烫",
+        "opinion": "很烫",
+        "condition": "",
+        "target": "other_product"
+      },
+      {
+        "aspect": "充电",
+        "polarity": "positive",
+        "quote": "这台充电没有发热",
+        "opinion": "没有发热",
+        "condition": "",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"A\", \"006\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "充电半小时发热",
+        "opinion": "发热",
+        "condition": "半小时",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "充电一小时仍然发热",
+        "opinion": "仍然发热",
+        "condition": "一小时",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"A\", \"007\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "充电发热。充电发热。",
+        "opinion": "发热",
+        "condition": "",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"B\", \"001\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "positive",
+        "quote": "充电一小时也不发热",
+        "opinion": "不发热",
+        "condition": "一小时",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "续航",
+        "polarity": "positive",
+        "quote": "续航能用两天",
+        "opinion": "能用两天",
+        "condition": "",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"B\", \"002\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "充电发烫",
+        "opinion": "发烫",
+        "condition": "",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "续航",
+        "polarity": "negative",
+        "quote": "续航不到半天就没电",
+        "opinion": "没电",
+        "condition": "不到半天",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"B\", \"003\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "neutral",
+        "quote": "充电记录为90分钟",
+        "opinion": "90分钟",
+        "condition": "",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "续航",
+        "polarity": "negative",
+        "quote": "开热点时续航只有三小时",
+        "opinion": "只有三小时",
+        "condition": "开热点时",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"B\", \"004\"]": {
+    "facts": [
+      {
+        "aspect": "续航",
+        "polarity": "positive",
+        "quote": "续航能撑一天",
+        "opinion": "能撑一天",
+        "condition": "",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "续航",
+        "polarity": "negative",
+        "quote": "玩游戏时续航只能撑两小时",
+        "opinion": "只能撑两小时",
+        "condition": "玩游戏时",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"B\", \"005\"]": {
+    "facts": []
+  },
+  "[\"B\", \"006\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "这台手机充电两次就无法充电",
+        "opinion": "无法充电",
+        "condition": "充电两次",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"B\", \"007\"]": {
+    "facts": [
+      {
+        "aspect": "续航",
+        "polarity": "positive",
+        "quote": "续航不错😀",
+        "opinion": "不错",
+        "condition": "",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "充电",
+        "polarity": "positive",
+        "quote": "充电不发热",
+        "opinion": "不发热",
+        "condition": "",
+        "target": "reviewed_product"
+      }
+    ]
+  },
+  "[\"C\", \"001\"]": {
+    "facts": [
+      {
+        "aspect": "充电",
+        "polarity": "negative",
+        "quote": "充电会冒烟",
+        "opinion": "会冒烟",
+        "condition": "",
+        "target": "reviewed_product"
+      },
+      {
+        "aspect": "续航",
+        "polarity": "negative",
+        "quote": "续航只有十分钟",
+        "opinion": "只有十分钟",
+        "condition": "",
+        "target": "reviewed_product"
+      }
+    ]
+  }
+}

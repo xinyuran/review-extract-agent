@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Extract Agent · 可验证多评论分析工作台</title>
+  <link rel="stylesheet" href="/ui/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div>
+        <h1>Extract Agent · Grounded Review Analysis</h1>
+        <p class="subtitle">LangGraph Checkpoint · 原文字符级硬校验 · 二级自修复 / HITL · DuckDB 确定性聚合</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a href="/docs" target="_blank" class="link-btn">OpenAPI Docs</a>
+      <a href="/metrics" target="_blank" class="link-btn">Prometheus Metrics</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 控制区 -->
+    <section class="card control-panel">
+      <div class="row-2">
+        <div class="field">
+          <label for="sampleSelect">数据源</label>
+          <select id="sampleSelect">
+            <option value="demo">内置示例：双商品充电/续航对比（零成本演示）</option>
+            <option value="demo_hitl">内置示例：HITL 人工复核演练（注入 1 条非法引用）</option>
+            <option value="upload">上传本地 JSONL 评论文件</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="backendSelect">执行后端</label>
+          <select id="backendSelect">
+            <option value="fixture">fixture（零模型调用演示）</option>
+            <option value="llm">llm（真实大模型 API）</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="uploadRow" class="field hidden">
+        <label for="fileInput">上传评论 JSONL（每行包含 product_id / review_id / source / text）</label>
+        <input type="file" id="fileInput" accept=".jsonl,.json,.txt" />
+        <span id="uploadInfo" class="muted"></span>
+      </div>
+
+      <div class="field">
+        <label for="questionInput">分析问题</label>
+        <div class="input-group">
+          <input id="questionInput" type="text" placeholder="例如：比较商品A和B在充电、续航方面的评论数量和负面占比。" />
+          <button id="runBtn" class="primary-btn">开始流式分析</button>
+        </div>
+        <div id="quickQuestions" class="chips"></div>
+      </div>
+
+      <div class="options-bar">
+        <label class="checkbox"><input type="checkbox" id="optDynamic" /> 动态方面发现</label>
+        <label class="checkbox"><input type="checkbox" id="optSingle" /> 允许单商品诊断</label>
+        <label class="checkbox"><input type="checkbox" id="optCache" checked /> 启用 SQLite Fact 缓存</label>
+        <input id="apiKeyInput" type="password" class="mini-input" placeholder="可选 X-API-Key" />
+      </div>
+    </section>
+
+    <!-- 实时 SSE 进度与指标 -->
+    <section id="progressSection" class="card hidden">
+      <div class="section-head">
+        <h2>实时执行进度 <span id="runIdBadge" class="badge neutral"></span></h2>
+        <div class="stats-pills" id="statsPills"></div>
+      </div>
+      <div class="progress-track">
+        <div id="progressBar" class="progress-fill" style="width: 0%"></div>
+      </div>
+      <details class="timeline-details" open>
+        <summary>SSE 事件流时间线</summary>
+        <ul id="eventTimeline" class="timeline"></ul>
+      </details>
+    </section>
+
+    <!-- HITL 人工复核抽屉 -->
+    <section id="hitlSection" class="card hitl-card hidden">
+      <div class="section-head">
+        <h2>需要人工复核（LangGraph Interrupt 已挂起）</h2>
+        <button id="resumeBtn" class="warn-btn">提交复核并从 Checkpoint 恢复</button>
+      </div>
+      <p class="muted">以下评论未通过严格的原文定位合约，系统拒绝编造统计数字。请为每条选择“明确排除”或“修正事实 JSON”后继续。</p>
+      <div id="hitlList" class="hitl-list"></div>
+    </section>
+
+    <!-- 报告 + 点击数字高亮原文证据 -->
+    <section id="resultSection" class="result-grid hidden">
+      <div class="card">
+        <div class="section-head">
+          <h2>DuckDB 确定性统计对比</h2>
+          <span id="statusBadge" class="badge"></span>
+        </div>
+        <p class="muted hint">点击表格中任意带下划线的数字，右侧将精确高亮对应评论的原文片段 <code>[start, end)</code>。</p>
+        <div class="table-wrap">
+          <table id="statsTable">
+            <thead>
+              <tr>
+                <th>商品</th>
+                <th>方面</th>
+                <th>输入/分析/排除</th>
+                <th>提及</th>
+                <th>负面</th>
+                <th>正面</th>
+                <th>中立</th>
+                <th>负面占比</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div id="conditionsBox" class="conditions-box"></div>
+      </div>
+
+      <aside class="card evidence-panel">
+        <div class="section-head">
+          <h2 id="evidenceTitle">原文证据核查</h2>
+          <span id="evidenceCount" class="badge neutral">0 条</span>
+        </div>
+        <div id="evidenceList" class="evidence-list">
+          <p class="muted">点击左侧统计表中的数字查看对应原文高亮证据。</p>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script src="/ui/app.js"></script>
+</body>
+</html>

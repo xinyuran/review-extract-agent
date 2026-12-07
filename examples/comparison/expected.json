@@ -1,0 +1,30 @@
+{
+  "A/充电": {
+    "total_reviews": 7,
+    "mention_reviews": 6,
+    "negative_reviews": 4,
+    "positive_reviews": 3,
+    "neutral_reviews": 0
+  },
+  "A/续航": {
+    "total_reviews": 7,
+    "mention_reviews": 2,
+    "negative_reviews": 0,
+    "positive_reviews": 1,
+    "neutral_reviews": 1
+  },
+  "B/充电": {
+    "total_reviews": 7,
+    "mention_reviews": 5,
+    "negative_reviews": 2,
+    "positive_reviews": 2,
+    "neutral_reviews": 1
+  },
+  "B/续航": {
+    "total_reviews": 7,
+    "mention_reviews": 5,
+    "negative_reviews": 3,
+    "positive_reviews": 3,
+    "neutral_reviews": 0
+  }
+}

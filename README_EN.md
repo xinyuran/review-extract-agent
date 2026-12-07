@@ -460,6 +460,21 @@ python -m extract_agent report summary
 >> /product list
 ```
 
+### Cited History Comparison (Experimental)
+
+Run a local OpenViking server separately (validated with 0.5.3) and configure the existing Agent LLM. The history server defaults to `http://127.0.0.1:18393`. This command supports loopback development servers only; it does not start services or download models.
+
+```bash
+python -m extract_agent report archive historical-result.json --product-id product-A --review-id A-001 --source synthetic://demo/A-001
+python -m extract_agent report history current-result.json --product-id product-A --json
+```
+
+Input is either one API result containing `original_text`, or the CLI's one-record `result.json` list with a `result` field. Archives retain the original text, extraction result, product/review IDs, and source. Identical repeated archives return `existing`; conflicting content is rejected. Ingestion currently assumes one sequential writer. `existing` confirms stored text, without rechecking index readiness.
+
+History comparison retrieves two reviews within the product and compares up to three current facts. Relations are consistent feedback, opposite feedback, different conditions, or no evidence in the retrieved set. Quotes must match their cited originals exactly. Invalid output receives at most one correction attempt; persistent failure retains the current extraction and returns a nonzero exit code. `history_status` distinguishes `no_history`, `history_unavailable`, `generation_failed`, and `invalid_model_output`. Omit `--json` for a text report; use `--history-url` / `--history-root` for local server/archive settings and `--config` for the existing LLM configuration.
+
+Comparison never archives the current review automatically. Exact quotes do not guarantee a correct relation or complete fact coverage. This is an experimental command requiring review, without production quality, concurrency, or security claims.
+
 ## API Endpoints
 
 | Method | Path | Description |

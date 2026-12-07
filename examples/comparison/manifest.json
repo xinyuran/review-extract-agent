@@ -1,0 +1,16 @@
+{
+  "purpose": "synthetic_development_contract_and_engineering_checks_only",
+  "human_gold": false,
+  "unseen_evaluation_set": false,
+  "reviews": 15,
+  "facts": 24,
+  "questions": 3,
+  "selected_A_B_reviews": 14,
+  "selected_A_B_facts": 22,
+  "files_sha256": {
+    "reviews.jsonl": "b42a584bd590a2d30305cff38a1975eb96cfda5ebf109bceef7633e564b0ce45",
+    "facts.json": "aecc013e21806a55ee3902fad5c7d4cce4a01932e7c3a695c752e6e9cf9ace4a",
+    "cases.json": "5383259a42a9ff606821576ddb2bf9e7a21b404e872e45ce4540e53108d7689c",
+    "expected.json": "498316c1825e9f4228d06a9c24d229c86d671eba8192ff16a4cd905838e00da0"
+  }
+}
