@@ -90,6 +90,24 @@ class LLMConfig:
     tool_frequency_penalty: float = field(default_factory=lambda: float(_env("TOOL_LLM_FREQUENCY_PENALTY", "0.3")))
     tool_repetition_penalty: float = field(default_factory=lambda: float(_env("TOOL_LLM_REPETITION_PENALTY", "1.1")))
     tool_response_format: Dict[str, str] = field(default_factory=lambda: {"type": "json_object"})
+    tool_structured_output_mode: str = field(
+        default_factory=lambda: _env("TOOL_LLM_STRUCTURED_OUTPUT", "auto").strip().lower()
+    )
+
+    # Optional Fast-tier Tool LLM for Model Cascade (empty model => gracefully degrade to strong tool_model)
+    fast_tool_base_url: str = field(
+        default_factory=lambda: _env(
+            "FAST_TOOL_LLM_BASE_URL",
+            _env("TOOL_LLM_BASE_URL", _env("AGENT_LLM_BASE_URL", "http://localhost:8002/v1")),
+        )
+    )
+    fast_tool_api_key: str = field(
+        default_factory=lambda: _env(
+            "FAST_TOOL_LLM_API_KEY",
+            _env("TOOL_LLM_API_KEY", _env("AGENT_LLM_API_KEY", "dummy")),
+        )
+    )
+    fast_tool_model: str = field(default_factory=lambda: _env("FAST_TOOL_LLM_MODEL", "").strip())
 
 
 @dataclass
@@ -187,6 +205,10 @@ _ATTR_MAP: Dict[str, tuple] = {
     "TOOL_LLM_FREQUENCY_PENALTY": ("llm", "tool_frequency_penalty"),
     "TOOL_LLM_REPETITION_PENALTY": ("llm", "tool_repetition_penalty"),
     "TOOL_LLM_RESPONSE_FORMAT": ("llm", "tool_response_format"),
+    "TOOL_LLM_STRUCTURED_OUTPUT": ("llm", "tool_structured_output_mode"),
+    "FAST_TOOL_LLM_BASE_URL": ("llm", "fast_tool_base_url"),
+    "FAST_TOOL_LLM_API_KEY": ("llm", "fast_tool_api_key"),
+    "FAST_TOOL_LLM_MODEL": ("llm", "fast_tool_model"),
     # Preprocess
     "ENABLE_PREPROCESS": ("preprocess", "enable"),
     "REMOVE_DATES": ("preprocess", "remove_dates"),

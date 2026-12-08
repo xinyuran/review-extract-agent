@@ -33,6 +33,47 @@ def validate_aspects(aspects: list, max_aspects: int = MAX_DYNAMIC_ASPECTS) -> l
     return normalized
 
 
+def build_facts_json_schema(allowed_aspects: Optional[Iterable[str]] = None) -> dict:
+    """Build an OpenAI/DashScope/vLLM compatible json_schema response_format for fact extraction."""
+    if allowed_aspects is not None:
+        normalized_aspects = validate_aspects(list(allowed_aspects))
+        aspect_prop: dict = {"type": "string", "enum": normalized_aspects}
+    else:
+        aspect_prop = {"type": "string", "minLength": 1, "maxLength": 20}
+
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "review_facts_extraction",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["facts"],
+                "properties": {
+                    "facts": {
+                        "type": "array",
+                        "maxItems": 32,
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["aspect", "polarity", "target", "opinion", "condition", "quote"],
+                            "properties": {
+                                "aspect": aspect_prop,
+                                "polarity": {"type": "string", "enum": list(POLARITIES)},
+                                "target": {"type": "string", "enum": list(TARGETS)},
+                                "opinion": {"type": "string"},
+                                "condition": {"type": "string"},
+                                "quote": {"type": "string"},
+                            },
+                        },
+                    }
+                },
+            },
+        },
+    }
+
+
 def validate_reviews(rows: list) -> list[dict]:
     if not isinstance(rows, list) or not 1 <= len(rows) <= 1000:
         raise ValueError("输入必须包含 1..1000 条评论")

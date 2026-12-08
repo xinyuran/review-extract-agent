@@ -30,6 +30,8 @@ class CompareStreamRequest(BaseModel):
     max_repair_rounds: Optional[int] = Field(default=None, ge=0, le=5)
     max_workers: Optional[int] = Field(default=None, ge=1, le=16)
     enable_cache: bool = Field(default=True)
+    enable_cascade: bool = Field(default=False)
+    route_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
 class CompareReviewResumeRequest(BaseModel):

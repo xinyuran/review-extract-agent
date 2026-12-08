@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from typing import Iterable, Optional
 
-from .contracts import ASPECTS, fingerprint, review_key
+from .contracts import ASPECTS, build_facts_json_schema, fingerprint, review_key
 
 
 class FixtureBackend:
@@ -40,8 +40,11 @@ class FixtureBackend:
             self.cases.get(question, {"status": "unsupported", "reason": "预置模式只支持 cases.json 中的演示问题"})
         )
 
-    def extract(self, row: dict, aspects: Optional[Iterable[str]] = None):
-        return self.response(self.facts[review_key(row)])
+    def extract(self, row: dict, aspects: Optional[Iterable[str]] = None, tier: str = "strong"):
+        resp = self.response(self.facts[review_key(row)])
+        if tier == "fast":
+            resp["model"] = "synthetic-fixture-fast"
+        return resp
 
     def repair(
         self,
@@ -49,6 +52,7 @@ class FixtureBackend:
         raw_output: str,
         error_message: str,
         aspects: Optional[Iterable[str]] = None,
+        tier: str = "strong",
     ):
         key = review_key(row)
         if key in self.repairs:
@@ -66,6 +70,8 @@ class LLMBackend:
         cfg = self.service.config
         self.identity = {"mode": self.mode, "agent_model": cfg.AGENT_LLM_MODEL,
                          "tool_model": cfg.TOOL_LLM_MODEL,
+                         "fast_tool_model": getattr(cfg, "FAST_TOOL_LLM_MODEL", ""),
+                         "structured_output_mode": getattr(cfg, "TOOL_LLM_STRUCTURED_OUTPUT", "auto"),
                          "endpoint_sha256": fingerprint([cfg.AGENT_LLM_BASE_URL, cfg.TOOL_LLM_BASE_URL]),
                          "generation": {name: getattr(cfg, name) for name in (
                              "AGENT_LLM_TEMPERATURE", "AGENT_LLM_MAX_TOKENS", "TOOL_LLM_TEMPERATURE",
@@ -118,7 +124,7 @@ class LLMBackend:
             {"role": "user", "content": skill.user},
         ]))
 
-    def extract(self, row: dict, aspects: Optional[Iterable[str]] = None):
+    def extract(self, row: dict, aspects: Optional[Iterable[str]] = None, tier: str = "strong"):
         target_aspects = list(aspects) if aspects is not None else list(ASPECTS)
         return self.response(self.service.call_tool(
             "comparison_facts",
@@ -126,6 +132,8 @@ class LLMBackend:
                 "review": json.dumps(row, ensure_ascii=False),
                 "aspects": json.dumps(target_aspects, ensure_ascii=False),
             },
+            response_format=build_facts_json_schema(target_aspects),
+            tier=tier,
         ))
 
     def repair(
@@ -134,6 +142,7 @@ class LLMBackend:
         raw_output: str,
         error_message: str,
         aspects: Optional[Iterable[str]] = None,
+        tier: str = "strong",
     ):
         target_aspects = list(aspects) if aspects is not None else list(ASPECTS)
         return self.response(self.service.call_tool(
@@ -144,4 +153,6 @@ class LLMBackend:
                 "raw_output": raw_output,
                 "error_message": error_message,
             },
+            response_format=build_facts_json_schema(target_aspects),
+            tier=tier,
         ))

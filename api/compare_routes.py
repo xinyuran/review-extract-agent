@@ -189,6 +189,8 @@ async def compare_stream(req: CompareStreamRequest, request: Request):
         "max_repair_rounds": max_repair_rounds,
         "max_workers": max_workers,
         "enable_cache": req.enable_cache,
+        "enable_cascade": req.enable_cascade,
+        "route_threshold": req.route_threshold,
     }
 
     event_queue: queue.Queue = queue.Queue()
@@ -213,6 +215,8 @@ async def compare_stream(req: CompareStreamRequest, request: Request):
                 max_repair_rounds=max_repair_rounds,
                 max_workers=max_workers,
                 cache_path=cache_path,
+                enable_cascade=req.enable_cascade,
+                route_threshold=req.route_threshold,
                 on_event=_on_event,
             )
             elapsed_sec = time.perf_counter() - started
@@ -291,6 +295,8 @@ async def resume_compare_review(run_id: str, req: CompareReviewResumeRequest, re
             max_repair_rounds=meta.get("max_repair_rounds", 0),
             max_workers=meta.get("max_workers", 1),
             cache_path=cache_path,
+            enable_cascade=meta.get("enable_cascade", False),
+            route_threshold=meta.get("route_threshold", 0.5),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

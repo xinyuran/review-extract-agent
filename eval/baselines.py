@@ -21,6 +21,25 @@ def _extract_usage(trace_or_resp: Any) -> tuple[int, int]:
     return int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0))
 
 
+def _extract_usage_by_model(trace_or_resp: Any) -> Dict[str, Dict[str, int]]:
+    """Aggregate prompt/completion tokens keyed by actual model name."""
+    items = trace_or_resp if isinstance(trace_or_resp, list) else [trace_or_resp]
+    agg: Dict[str, Dict[str, int]] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        usage = item.get("usage") or {}
+        p_tok = int(usage.get("prompt_tokens", 0))
+        c_tok = int(usage.get("completion_tokens", 0))
+        if p_tok == 0 and c_tok == 0:
+            continue
+        model = str(item.get("model") or "unknown")
+        bucket = agg.setdefault(model, {"prompt_tokens": 0, "completion_tokens": 0})
+        bucket["prompt_tokens"] += p_tok
+        bucket["completion_tokens"] += c_tok
+    return agg
+
+
 def run_direct_long_context(
     rows: List[dict],
     question: str,
@@ -67,6 +86,7 @@ def run_direct_long_context(
             pred_by_key.setdefault(k, []).append(item)
 
     p_tok, c_tok = _extract_usage({"usage": resp.usage})
+    usage_by_model = _extract_usage_by_model({"model": resp.model, "usage": resp.usage})
     return {
         "mode": "direct_long_context",
         "groups": parsed.get("groups", []) or [],
@@ -74,6 +94,7 @@ def run_direct_long_context(
         "latencies_ms": [elapsed_ms],
         "prompt_tokens": p_tok,
         "completion_tokens": c_tok,
+        "usage_by_model": usage_by_model,
     }
 
 
@@ -91,6 +112,7 @@ def run_single_pass_pipeline(
     latencies_ms: List[float] = []
     p_tok_total = 0
     c_tok_total = 0
+    usage_by_model: Dict[str, Dict[str, int]] = {}
     dropped = 0
 
     selected = [r for r in rows if r["product_id"] in product_ids]
@@ -102,6 +124,7 @@ def run_single_pass_pipeline(
         resp = backend.extract(row, aspects=aspects)
         elapsed = round((time.perf_counter() - t0) * 1000, 2)
         p_t, c_t = _extract_usage(resp)
+        model_name = str(resp.get("model") or "unknown")
         raw = resp.get("content", "")
         try:
             payload = json.loads(raw)
@@ -112,18 +135,22 @@ def run_single_pass_pipeline(
         raw_facts = raw_facts if isinstance(raw_facts, list) else []
         try:
             valid = validate_facts(row, {"facts": raw_facts}, allowed_aspects=aspects)
-            return key, elapsed, p_t, c_t, raw_facts, valid, False
+            return key, elapsed, p_t, c_t, model_name, raw_facts, valid, False
         except (ValueError, TypeError):
-            return key, elapsed, p_t, c_t, raw_facts, [], True
+            return key, elapsed, p_t, c_t, model_name, raw_facts, [], True
 
     done = 0
     with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
         futures = [pool.submit(_work, row) for row in selected]
         for fut in as_completed(futures):
-            key, elapsed, p_t, c_t, raw_facts, valid, is_dropped = fut.result()
+            key, elapsed, p_t, c_t, model_name, raw_facts, valid, is_dropped = fut.result()
             latencies_ms.append(elapsed)
             p_tok_total += p_t
             c_tok_total += c_t
+            if p_t or c_t:
+                b = usage_by_model.setdefault(model_name, {"prompt_tokens": 0, "completion_tokens": 0})
+                b["prompt_tokens"] += p_t
+                b["completion_tokens"] += c_t
             raw_pred_by_key[key] = raw_facts
             pred_by_key[key] = valid
             if is_dropped:
@@ -152,6 +179,7 @@ def run_single_pass_pipeline(
         "latencies_ms": latencies_ms,
         "prompt_tokens": p_tok_total,
         "completion_tokens": c_tok_total,
+        "usage_by_model": usage_by_model,
     }
 
 
@@ -166,20 +194,29 @@ def run_grounded_agent(
     *,
     max_repair_rounds: int = 2,
     max_workers: int = 4,
+    enable_cascade: bool = False,
+    route_threshold: float = 0.5,
 ) -> Dict[str, Any]:
-    """Ours: Grounded Agent v2 with 2-round self-repair, SQLite FactCache, and DuckDB aggregation."""
+    """Ours: Grounded Agent v2/v3 with self-repair, SQLite FactCache, optional Model Cascade, and DuckDB aggregation."""
     from ..comparison.workflow import run_comparison
 
     work_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = work_dir / f"{run_id}.sqlite"
     cache_path = work_dir / "eval_fact_cache.sqlite"
 
-    print(f"[ours] 开始 Grounded Agent v2 分析 {len(rows)} 条评论 (workers={max_workers}, repair={max_repair_rounds})...", flush=True)
+    mode_label = f"grounded_agent_v3_cascade(t={route_threshold})" if enable_cascade else "grounded_agent_v2"
+    print(
+        f"[{mode_label}] 开始分析 {len(rows)} 条评论 "
+        f"(workers={max_workers}, repair={max_repair_rounds}, cascade={enable_cascade})...",
+        flush=True,
+    )
     def _progress(evt: dict):
         if evt.get("type") == "extract_progress":
             print(
-                f"[ours] 抽取进度 {evt['completed']}/{evt['total']} "
-                f"(cache_hits={evt['cache_hits']}, repaired={evt['repaired']}, needs_review={evt['needs_review']})",
+                f"[{mode_label}] 抽取进度 {evt['completed']}/{evt['total']} "
+                f"(cache_hits={evt['cache_hits']}, repaired={evt['repaired']}, "
+                f"fast={evt.get('fast_count', 0)}, escalated={evt.get('escalated_count', 0)}, "
+                f"needs_review={evt['needs_review']})",
                 flush=True,
             )
     output = run_comparison(
@@ -193,6 +230,8 @@ def run_grounded_agent(
         max_repair_rounds=max_repair_rounds,
         max_workers=max_workers,
         cache_path=cache_path,
+        enable_cascade=enable_cascade,
+        route_threshold=route_threshold,
         on_event=_progress,
     )
 
@@ -211,6 +250,8 @@ def run_grounded_agent(
             max_repair_rounds=max_repair_rounds,
             max_workers=max_workers,
             cache_path=cache_path,
+            enable_cascade=enable_cascade,
+            route_threshold=route_threshold,
         )
 
     pred_by_key = {
@@ -223,13 +264,16 @@ def run_grounded_agent(
         for t in output.get("trace", [])
         if t.get("operation") in ("extract", "repair")
     ]
-    p_tok, c_tok = _extract_usage(output.get("trace", []))
+    trace = output.get("trace", [])
+    p_tok, c_tok = _extract_usage(trace)
+    usage_by_model = _extract_usage_by_model(trace)
     return {
-        "mode": "grounded_agent_v2",
+        "mode": mode_label,
         "groups": (output.get("analysis") or {}).get("groups", []),
         "pred_by_key": pred_by_key,
         "stats": output.get("stats", {}),
         "latencies_ms": latencies_ms,
         "prompt_tokens": p_tok,
         "completion_tokens": c_tok,
+        "usage_by_model": usage_by_model,
     }

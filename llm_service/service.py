@@ -38,6 +38,25 @@ def _is_retryable(exc: Exception) -> bool:
     return any(kw in msg for kw in _RETRYABLE_KEYWORDS)
 
 
+_STRUCTURED_OUTPUT_UNSUPPORTED_KEYWORDS = (
+    "response_format",
+    "json_schema",
+    "structured output",
+    "not supported",
+    "unsupported",
+    "invalid_request_error",
+)
+
+
+def _is_structured_output_unsupported(exc: Exception) -> bool:
+    msg = str(exc).lower()
+    has_schema_hint = "response_format" in msg or "json_schema" in msg or "structured output" in msg
+    has_reject_hint = any(
+        kw in msg for kw in ("400", "not supported", "unsupported", "invalid", "does not support", "unknown")
+    )
+    return has_schema_hint and has_reject_hint
+
+
 def with_retry(
     fn: Callable[[], T],
     max_retries: int = 3,
@@ -71,7 +90,10 @@ class LLMService:
 
         self._agent_client: Optional[OpenAI] = None
         self._tool_client: Optional[OpenAI] = None
+        self._fast_tool_client: Optional[OpenAI] = None
         self._native_tool_calling: Optional[bool] = None
+        self._json_schema_supported: Optional[bool] = None
+        self._json_schema_supported_by_tier: Dict[str, Optional[bool]] = {"strong": None, "fast": None}
         self._detect_lock = threading.Lock()
 
         backend = self.config.get_backend_mode()
@@ -84,6 +106,11 @@ class LLMService:
                 base_url=self.config.TOOL_LLM_BASE_URL,
                 api_key=self.config.TOOL_LLM_API_KEY,
             )
+            if getattr(self.config, "FAST_TOOL_LLM_MODEL", ""):
+                self._fast_tool_client = OpenAI(
+                    base_url=self.config.FAST_TOOL_LLM_BASE_URL,
+                    api_key=self.config.FAST_TOOL_LLM_API_KEY,
+                )
 
         self._trajectory_recorder = None
 
@@ -255,11 +282,42 @@ class LLMService:
     # Tool LLM 调用
     # ------------------------------------------------------------------
 
+    def _select_tool_target(self, tier: str) -> tuple[OpenAI, str, str]:
+        """Resolve (client, model_name, effective_tier) with graceful fallback to strong tier."""
+        if self._tool_client is None:
+            raise RuntimeError("Tool LLM client not initialized (offline mode)")
+        fast_model = (getattr(self.config, "FAST_TOOL_LLM_MODEL", "") or "").strip()
+        if tier == "fast" and fast_model:
+            client = self._fast_tool_client or self._tool_client
+            return client, fast_model, "fast"
+        return self._tool_client, self.config.TOOL_LLM_MODEL, "strong"
+
+    def _resolve_tool_response_format(
+        self,
+        response_format: Optional[Dict[str, Any]],
+        tier: str = "strong",
+    ) -> Optional[Dict[str, Any]]:
+        if response_format is None:
+            return None
+        mode = (getattr(self.config, "TOOL_LLM_STRUCTURED_OUTPUT", "auto") or "auto").strip().lower()
+        if mode == "off":
+            return None
+        if mode == "json_object":
+            return {"type": "json_object"}
+        tier_supported = self._json_schema_supported_by_tier.get(tier)
+        if tier == "strong" and tier_supported is None:
+            tier_supported = self._json_schema_supported
+        if mode == "auto" and response_format.get("type") == "json_schema" and tier_supported is False:
+            return {"type": "json_object"}
+        return response_format
+
     def call_tool(
         self,
         skill_name: str,
         variables: Optional[Dict[str, Any]] = None,
         extra_params: Optional[Dict[str, Any]] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+        tier: str = "strong",
     ) -> LLMResponse:
         """
         调用 Tool LLM，通过 SkillLoader 自动构建 messages。
@@ -268,21 +326,29 @@ class LLMService:
             skill_name: 技能名称 (如 "keyword_extract_long")
             variables: 注入到 SKILL.md 模板中的变量
             extra_params: 额外的 API 参数 (如 seed, frequency_penalty 等)
+            response_format: 可选结构化输出约束 (如 json_schema / json_object)
+            tier: 模型档位 ("fast" | "strong")，未配置 fast 模型时自动回退至 strong
         """
         if self._tool_client is None:
             raise RuntimeError("Tool LLM client not initialized (offline mode)")
 
         skill = self.skill_loader.load(skill_name, **(variables or {}))
-        return self.call_tool_with_skill(skill, extra_params=extra_params)
+        return self.call_tool_with_skill(
+            skill,
+            extra_params=extra_params,
+            response_format=response_format,
+            tier=tier,
+        )
 
     def call_tool_with_skill(
         self,
         skill: SkillPrompt,
         extra_params: Optional[Dict[str, Any]] = None,
+        response_format: Optional[Dict[str, Any]] = None,
+        tier: str = "strong",
     ) -> LLMResponse:
         """使用已加载的 SkillPrompt 调用 Tool LLM"""
-        if self._tool_client is None:
-            raise RuntimeError("Tool LLM client not initialized (offline mode)")
+        client, model_name, effective_tier = self._select_tool_target(tier)
 
         cfg = self.config
         messages = [
@@ -291,20 +357,53 @@ class LLMService:
         ]
 
         kwargs: Dict[str, Any] = {
-            "model": cfg.TOOL_LLM_MODEL,
+            "model": model_name,
             "messages": messages,
             "max_tokens": cfg.TOOL_LLM_MAX_TOKENS,
             "temperature": cfg.TOOL_LLM_TEMPERATURE,
             "seed": cfg.TOOL_LLM_SEED,
         }
         if extra_params:
-            extra_body = extra_params.pop("extra_body", None)
-            kwargs.update(extra_params)
+            params_copy = dict(extra_params)
+            extra_body = params_copy.pop("extra_body", None)
+            if response_format is None and "response_format" in params_copy:
+                response_format = params_copy.pop("response_format")
+            kwargs.update(params_copy)
             if extra_body:
                 kwargs["extra_body"] = extra_body
 
+        effective_rf = self._resolve_tool_response_format(response_format, tier=effective_tier)
+        if effective_rf is not None:
+            kwargs["response_format"] = effective_rf
+
+        mode = (getattr(cfg, "TOOL_LLM_STRUCTURED_OUTPUT", "auto") or "auto").strip().lower()
         start = time.time()
-        resp = with_retry(lambda: self._tool_client.chat.completions.create(**kwargs))
+        try:
+            resp = with_retry(lambda: client.chat.completions.create(**kwargs))
+            if effective_rf and effective_rf.get("type") == "json_schema":
+                self._json_schema_supported_by_tier[effective_tier] = True
+                if effective_tier == "strong":
+                    self._json_schema_supported = True
+        except Exception as exc:
+            if (
+                mode == "auto"
+                and effective_rf is not None
+                and effective_rf.get("type") == "json_schema"
+                and _is_structured_output_unsupported(exc)
+            ):
+                logger.warning(
+                    "Tool LLM (%s/%s) 不支持 json_schema 结构化输出，自动降级为 json_object: %s",
+                    effective_tier,
+                    model_name,
+                    exc,
+                )
+                self._json_schema_supported_by_tier[effective_tier] = False
+                if effective_tier == "strong":
+                    self._json_schema_supported = False
+                fallback_kwargs = dict(kwargs, response_format={"type": "json_object"})
+                resp = with_retry(lambda: client.chat.completions.create(**fallback_kwargs))
+            else:
+                raise
         elapsed_ms = round((time.time() - start) * 1000, 2)
 
         usage_data = None

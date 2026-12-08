@@ -11,6 +11,7 @@ from typing import Callable, Iterable, Optional, TypedDict
 from ..utils.json_parser import extract_json_from_response
 from .analytics import compare_products, render_report
 from .cache import FactCache
+from .router import ReviewComplexityRouter
 from .contracts import (
     ASPECTS,
     SCHEMA_VERSION,
@@ -89,6 +90,7 @@ def build_graph(
     max_workers: int = 1,
     batch_size: Optional[int] = None,
     fact_cache: Optional[FactCache] = None,
+    router: Optional[ReviewComplexityRouter] = None,
     on_event: Optional[Callable[[dict], None]] = None,
 ):
     from langgraph.graph import END, START, StateGraph
@@ -157,8 +159,16 @@ def build_graph(
         key = review_key(row)
         traces: list[dict] = []
 
+        decision = router.route(row, plan_aspects) if router is not None else None
+        initial_tier = decision.tier if decision is not None else "strong"
+        cache_identity = (
+            {**backend_identity, "cascade_threshold": router.threshold}
+            if router is not None
+            else backend_identity
+        )
+
         if fact_cache is not None:
-            cache_key = FactCache.make_key(row, plan_aspects, backend_identity)
+            cache_key = FactCache.make_key(row, plan_aspects, cache_identity)
             cached = fact_cache.get(cache_key)
             if cached is not None:
                 try:
@@ -171,19 +181,26 @@ def build_graph(
                         "operation": "extract",
                         "review_key": key,
                         "cache_hit": True,
+                        "route_tier": initial_tier,
                         "backend_calls": 0,
                         "elapsed_ms": 0.0,
                     })
-                    return key, {"status": "ok", "facts": facts, "cache_hit": True}, traces
+                    return key, {"status": "ok", "facts": facts, "cache_hit": True, "route_tier": initial_tier}, traces
                 except (ValueError, TypeError, KeyError):
                     pass
 
+        extract_kwargs: dict = {}
         if _supports_kwarg(backend.extract, "aspects"):
-            response, trace = call("extract", backend.extract, row, aspects=plan_aspects)
-        else:
-            response, trace = call("extract", backend.extract, row)
+            extract_kwargs["aspects"] = plan_aspects
+        if _supports_kwarg(backend.extract, "tier"):
+            extract_kwargs["tier"] = initial_tier
+        response, trace = call("extract", backend.extract, row, **extract_kwargs)
         trace["review_key"] = key
         trace["cache_hit"] = False
+        trace["route_tier"] = initial_tier
+        if decision is not None:
+            trace["route_score"] = decision.score
+            trace["route_reasons"] = decision.reasons
         traces.append(trace)
 
         last_raw = response["content"]
@@ -193,13 +210,14 @@ def build_graph(
                 raise ValueError("抽取输出被截断，需要复核")
             facts = validate_facts(row, _parse_json_payload(last_raw), allowed_aspects=plan_aspects)
             if fact_cache is not None:
-                fact_cache.set(FactCache.make_key(row, plan_aspects, backend_identity), facts)
-            return key, {"status": "ok", "facts": facts}, traces
+                fact_cache.set(FactCache.make_key(row, plan_aspects, cache_identity), facts)
+            return key, {"status": "ok", "facts": facts, "route_tier": initial_tier}, traces
         except (ValueError, TypeError) as exc:
             last_error = str(exc)
 
-        # Tier-1: Targeted Self-Repair before falling back to HITL
+        # Tier-1: Targeted Self-Repair (always escalates fast-tier failures to strong tier)
         repair_attempts = 0
+        escalated = initial_tier == "fast" and max_repair_rounds > 0 and hasattr(backend, "repair")
         if max_repair_rounds > 0 and hasattr(backend, "repair"):
             for attempt in range(1, max_repair_rounds + 1):
                 repair_attempts = attempt
@@ -208,15 +226,18 @@ def build_graph(
                     "review_key": key,
                     "attempt": attempt,
                     "error": last_error,
+                    "escalated": escalated,
                 })
+                repair_kwargs: dict = {}
                 if _supports_kwarg(backend.repair, "aspects"):
-                    rep_resp, rep_trace = call(
-                        "repair", backend.repair, row, last_raw, last_error, aspects=plan_aspects
-                    )
-                else:
-                    rep_resp, rep_trace = call("repair", backend.repair, row, last_raw, last_error)
+                    repair_kwargs["aspects"] = plan_aspects
+                if _supports_kwarg(backend.repair, "tier"):
+                    repair_kwargs["tier"] = "strong"
+                rep_resp, rep_trace = call("repair", backend.repair, row, last_raw, last_error, **repair_kwargs)
                 rep_trace["review_key"] = key
                 rep_trace["attempt"] = attempt
+                rep_trace["route_tier"] = "strong"
+                rep_trace["escalated"] = escalated
                 traces.append(rep_trace)
                 last_raw = rep_resp["content"]
                 try:
@@ -224,13 +245,15 @@ def build_graph(
                         raise ValueError("自修复输出被截断，需要复核")
                     facts = validate_facts(row, _parse_json_payload(last_raw), allowed_aspects=plan_aspects)
                     if fact_cache is not None:
-                        fact_cache.set(FactCache.make_key(row, plan_aspects, backend_identity), facts)
-                    emit({"type": "repair_success", "review_key": key, "attempt": attempt})
+                        fact_cache.set(FactCache.make_key(row, plan_aspects, cache_identity), facts)
+                    emit({"type": "repair_success", "review_key": key, "attempt": attempt, "escalated": escalated})
                     return key, {
                         "status": "ok",
                         "facts": facts,
                         "repaired": True,
                         "repair_attempts": attempt,
+                        "route_tier": initial_tier,
+                        "escalated": escalated,
                     }, traces
                 except (ValueError, TypeError) as exc:
                     last_error = str(exc)
@@ -241,6 +264,8 @@ def build_graph(
             "error": last_error,
             "raw_output": last_raw,
             "repair_attempts": repair_attempts,
+            "route_tier": initial_tier,
+            "escalated": escalated,
         }, traces
 
     def extract_node(state):
@@ -267,6 +292,9 @@ def build_graph(
         cache_hits = sum(1 for item in extractions.values() if item.get("cache_hit"))
         repaired_count = sum(1 for item in extractions.values() if item.get("repaired"))
         failed_count = sum(1 for item in extractions.values() if item.get("status") == "needs_review")
+        fast_count = sum(1 for item in extractions.values() if item.get("route_tier") == "fast")
+        strong_count = sum(1 for item in extractions.values() if item.get("route_tier") == "strong")
+        escalated_count = sum(1 for item in extractions.values() if item.get("escalated"))
         emit({
             "type": "extract_progress",
             "completed": new_cursor,
@@ -274,6 +302,9 @@ def build_graph(
             "cache_hits": cache_hits,
             "repaired": repaired_count,
             "needs_review": failed_count,
+            "fast_count": fast_count,
+            "strong_count": strong_count,
+            "escalated_count": escalated_count,
         })
         return {
             "extractions": extractions,
@@ -370,6 +401,9 @@ def _compute_run_stats(output: dict) -> dict:
         "repair_successes": sum(1 for item in extractions.values() if item.get("repaired")),
         "needs_review_count": sum(1 for item in extractions.values() if item.get("status") == "needs_review"),
         "excluded_count": sum(1 for item in extractions.values() if item.get("status") == "excluded"),
+        "fast_routed_count": sum(1 for item in extractions.values() if item.get("route_tier") == "fast"),
+        "strong_routed_count": sum(1 for item in extractions.values() if item.get("route_tier") == "strong"),
+        "escalated_count": sum(1 for item in extractions.values() if item.get("escalated")),
     }
 
 
@@ -388,6 +422,8 @@ def run_comparison(
     max_workers: int = 1,
     batch_size: Optional[int] = None,
     cache_path: Optional[str | Path] = None,
+    enable_cascade: bool = False,
+    route_threshold: float = 0.5,
     on_event: Optional[Callable[[dict], None]] = None,
 ):
     from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
@@ -400,6 +436,7 @@ def run_comparison(
     if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 128:
         raise ValueError("run_id 必须为 1..128 字符")
 
+    router = ReviewComplexityRouter(threshold=route_threshold) if enable_cascade else None
     explicit_aspects = validate_aspects(list(aspects)) if aspects is not None else None
     request_hash = fingerprint({
         "schema": SCHEMA_VERSION,
@@ -409,6 +446,8 @@ def run_comparison(
         "dynamic_aspects": dynamic_aspects,
         "aspects": explicit_aspects,
         "allow_single_product": allow_single_product,
+        "enable_cascade": enable_cascade,
+        "route_threshold": route_threshold if enable_cascade else None,
     })
     config = {"configurable": {"thread_id": run_id}, "recursion_limit": len(rows) + 30}
 
@@ -424,6 +463,7 @@ def run_comparison(
                 max_workers=max_workers,
                 batch_size=batch_size,
                 fact_cache=fact_cache,
+                router=router,
                 on_event=on_event,
             )
             existing = graph.get_state(config)

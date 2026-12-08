@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from ..comparison.contracts import review_key
+from .pricing import estimate_tiered_cost
 
 
 def _span_iou(a_start: int, a_end: int, b_start: int, b_end: int) -> float:
@@ -75,7 +76,7 @@ def compute_fact_metrics(
                 fp += 1
                 error_cases.append({"review_key": key, "error_type": "spurious_fact", "pred": p})
 
-    precision = tp / (tp + fp) if (tp + fp) else 1.0
+    precision = tp / (tp + fp) if (tp + fp) else (0.0 if fn > 0 else 1.0)
     recall = tp / (tp + fn) if (tp + fn) else 1.0
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
     return {
@@ -87,6 +88,46 @@ def compute_fact_metrics(
         "f1": round(f1, 4),
         "missed_fact_rate": round(1.0 - recall, 4),
         "error_cases": error_cases,
+    }
+
+
+def compute_evidence_overlap_metrics(
+    gold_by_key: Dict[str, List[dict]],
+    pred_by_key: Dict[str, List[dict]],
+    overlap_threshold: float = 0.3,
+) -> Dict[str, Any]:
+    """Compute Fact Precision/Recall/F1 using relaxed evidence-overlap matching (IoU/text overlap >= threshold)."""
+    return compute_fact_metrics(gold_by_key, pred_by_key, iou_threshold=overlap_threshold)
+
+
+def compute_review_level_metrics(
+    gold_by_key: Dict[str, List[dict]],
+    pred_by_key: Dict[str, List[dict]],
+) -> Dict[str, Any]:
+    """Compute review-level (review_key, aspect, polarity, target) set Precision/Recall/F1."""
+    gold_set = {
+        (k, f.get("aspect"), f.get("polarity"), f.get("target", "reviewed_product"))
+        for k, fs in gold_by_key.items()
+        for f in fs
+    }
+    pred_set = {
+        (k, f.get("aspect"), f.get("polarity"), f.get("target", "reviewed_product"))
+        for k, fs in pred_by_key.items()
+        for f in fs
+    }
+    tp = len(gold_set & pred_set)
+    fp = len(pred_set - gold_set)
+    fn = len(gold_set - pred_set)
+    precision = tp / (tp + fp) if (tp + fp) else (0.0 if fn > 0 else 1.0)
+    recall = tp / (tp + fn) if (tp + fn) else 1.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+    return {
+        "tp": tp,
+        "fp": fp,
+        "fn": fn,
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1": round(f1, 4),
     }
 
 
@@ -168,6 +209,8 @@ def summarize_cost_and_latency(
     completion_tokens: int = 0,
     price_per_1k_in: float = 0.002,
     price_per_1k_out: float = 0.006,
+    usage_by_model: Optional[Mapping[str, Mapping[str, int]]] = None,
+    pricing: Optional[Mapping[str, Tuple[float, float]]] = None,
 ) -> Dict[str, Any]:
     vals = sorted(float(x) for x in latencies_ms)
     if not vals:
@@ -176,6 +219,25 @@ def summarize_cost_and_latency(
         total_ms = sum(vals)
         p50 = vals[min(len(vals) - 1, math.floor(0.50 * (len(vals) - 1)))]
         p95 = vals[min(len(vals) - 1, math.ceil(0.95 * (len(vals) - 1)))]
+
+    if usage_by_model:
+        tiered = estimate_tiered_cost(
+            usage_by_model,
+            pricing=pricing,
+            fallback=(price_per_1k_in, price_per_1k_out),
+        )
+        return {
+            "total_ms": round(total_ms, 2),
+            "p50_ms": round(p50, 2),
+            "p95_ms": round(p95, 2),
+            "prompt_tokens": tiered["prompt_tokens"],
+            "completion_tokens": tiered["completion_tokens"],
+            "total_tokens": tiered["total_tokens"],
+            "estimated_cost_cny": tiered["estimated_cost_cny"],
+            "cost_by_model": tiered["cost_by_model"],
+            "tokens_by_model": tiered["tokens_by_model"],
+        }
+
     cost = (prompt_tokens / 1000.0) * price_per_1k_in + (completion_tokens / 1000.0) * price_per_1k_out
     return {
         "total_ms": round(total_ms, 2),

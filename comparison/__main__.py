@@ -43,6 +43,8 @@ def main():
     run.add_argument("--max-repair-rounds", type=int, default=None, help="合约校验失败后的自动定向修复轮数（llm 默认 2，fixture 默认 0）")
     run.add_argument("--max-workers", type=int, default=None, help="并发抽取线程数（llm 默认 4，fixture 默认 1）")
     run.add_argument("--cache-path", type=Path, default=None, help="可选 SQLite Fact 增量缓存路径")
+    run.add_argument("--cascade", action="store_true", help="启用大小模型级联路由（Fast 首抽 + 失败升级 Strong 修复）")
+    run.add_argument("--route-threshold", type=float, default=0.5, help="复杂度路由阈值 [0.0, 1.0]，默认 0.5")
 
     args = parser.parse_args()
     rows = load_reviews(args.reviews)
@@ -89,6 +91,8 @@ def main():
         max_repair_rounds=max_repair_rounds,
         max_workers=max_workers,
         cache_path=args.cache_path,
+        enable_cascade=args.cascade,
+        route_threshold=args.route_threshold,
     )
     output["successful_backend_calls"] = sum(event.get("backend_calls", 0) for event in output["trace"])
     # Completed graph nodes are reusable; an in-flight failed LLM request may be replayed.
