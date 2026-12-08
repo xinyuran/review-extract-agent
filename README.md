@@ -1,6 +1,6 @@
 <div align="center">
 
-# Extract Agent
+# Extract Agent: 原文可溯源的电商评论分析引擎
 
 面向中文电商评论的结构化抽取与多商品对比分析工具。所有统计由 DuckDB 参数化聚合完成以避免模型算错，每条结论按字符偏移溯源到原文，支持断点续跑。
 
@@ -9,6 +9,8 @@
 [![DuckDB](https://img.shields.io/badge/Analytics-DuckDB-FFF000.svg)](https://duckdb.org/)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI%20%2B%20SSE-009688.svg)](https://fastapi.tiangolo.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+简体中文 | [English](README_EN.md)
 
 </div>
 
