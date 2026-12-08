@@ -25,3 +25,6 @@ prompt-toolkit>=3.0
 langgraph>=1.0.0
 langgraph-checkpoint-sqlite>=3.0.0
 duckdb>=1.2.0
+
+# MCP Server 协议化暴露
+mcp>=1.2.0

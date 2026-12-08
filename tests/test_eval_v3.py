@@ -22,7 +22,13 @@ from extract_agent.eval.pricing import (
     load_pricing_overrides,
     resolve_model_pricing,
 )
-from extract_agent.eval.runner import evaluate_predictions, render_ablation_markdown
+from extract_agent.eval.runner import (
+    evaluate_predictions,
+    evaluate_subset_predictions,
+    load_subset_keys,
+    render_ablation_markdown,
+    render_subset_markdown,
+)
 
 
 def test_resolve_model_pricing_exact_prefix_and_override():
@@ -155,3 +161,50 @@ def test_human_annotation_sampling_and_silver_gold_agreement():
     assert b2_item["facts"][0]["aspect"] == "妆效"
     finalized = finalize_human_annotations(rows, [b2_item], allowed_aspects=["妆效"])
     assert k2 in finalized and len(finalized[k2]["facts"]) == 1
+
+
+def test_subset_slicing_and_markdown_rendering():
+    rows = [
+        {"product_id": "A", "review_id": "1", "source": "s", "text": "充电很快"},
+        {"product_id": "A", "review_id": "2", "source": "s", "text": "续航一般但是充电很快"},
+    ]
+    k1 = review_key(rows[0])
+    k2 = review_key(rows[1])
+    gold = {
+        k1: [{"aspect": "充电", "polarity": "positive", "target": "reviewed_product",
+              "opinion": "充电很快", "condition": "", "quote": "充电很快", "start": 0, "end": 4}],
+        k2: [{"aspect": "续航", "polarity": "negative", "target": "reviewed_product",
+              "opinion": "续航一般", "condition": "", "quote": "续航一般", "start": 0, "end": 4}],
+    }
+    pred = {
+        k1: gold[k1],
+        k2: [],
+    }
+    with tempfile.TemporaryDirectory() as tmp:
+        dict_file = Path(tmp) / "human_gold.json"
+        dict_file.write_text(json.dumps({k2: {"facts": []}}, ensure_ascii=False), encoding="utf-8")
+        assert load_subset_keys(dict_file) == {k2}
+
+        list_file = Path(tmp) / "ids.json"
+        list_file.write_text(json.dumps([["A", "2"]], ensure_ascii=False), encoding="utf-8")
+        assert load_subset_keys(list_file) == {k2}
+
+        txt_file = Path(tmp) / "ids.txt"
+        txt_file.write_text(f"{k2}\n", encoding="utf-8")
+        assert load_subset_keys(txt_file) == {k2}
+
+    sub = evaluate_subset_predictions(
+        rows, gold, {"mode": "grounded_agent_v3_cascade(t=0.7)", "pred_by_key": pred}, {k2}
+    )
+    assert sub["subset_review_count"] == 1
+    assert sub["review_level_metrics"]["f1"] == 0.0
+    assert sub["fact_metrics"]["missed_fact_rate"] == 1.0
+
+    empty_sub = evaluate_subset_predictions(
+        rows, gold, {"mode": "grounded_agent_v3_cascade(t=0.7)", "pred_by_key": pred}, {"non-existent"}
+    )
+    assert empty_sub["subset_review_count"] == 0
+
+    md = render_subset_markdown([sub], "demo.jsonl", 1, label="人工复核高难子集")
+    assert "人工复核高难子集独立评测（1 条）" in md
+    assert "grounded_agent_v3_cascade(t=0.7)" in md

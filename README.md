@@ -4,13 +4,14 @@
 
 面向中文电商评论的结构化抽取与多商品对比分析工具。所有统计由 DuckDB 参数化聚合完成以避免模型算错，每条结论按字符偏移溯源到原文，支持断点续跑。
 
+[![Live Demo](https://img.shields.io/badge/🤗%20Live%20Demo-HF%20Spaces-FFD21E.svg)](https://huggingface.co/spaces/xinyuran/extract-agent-demo)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C.svg)](https://github.com/langchain-ai/langgraph)
 [![DuckDB](https://img.shields.io/badge/Analytics-DuckDB-FFF000.svg)](https://duckdb.org/)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI%20%2B%20SSE-009688.svg)](https://fastapi.tiangolo.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-简体中文 | [English](README_EN.md)
+简体中文 | [English](README_EN.md) · [在线交互 Demo（免 Key / 支持自填 API Key）](https://huggingface.co/spaces/xinyuran/extract-agent-demo)
 
 </div>
 
@@ -77,9 +78,9 @@ flowchart LR
 1,280 次跨品类端到端抽取全程 0 条掉入 HITL，Fast 档合约失败升级强模型后 18/18 (100%) 全部救回；在智能手环上，`t=0.7` 级联档的 F1（77.0%）高于单模型全量 `qwen-plus`（73.6%）且成本更低（¥0.2126 对比 ¥0.240）。若追求更高精度，可将路由阈值调至 `t=0.3`（手环 F1 90.0%、美妆 F1 93.0%，P95 延迟仍降低 37% 到 51%）。
 
 <details>
-<summary>展开查看完整 8 组阈值扫描数据</summary>
+<summary>展开查看完整 8 组阈值扫描数据（320 条全量参考集）</summary>
 
-评测集为智能手环 160 条 + 美妆爽肤水 160 条（共 320 条京东真实评论，每类目分层抽检 60 条高难样本人工复核通过）。
+评测集为智能手环 160 条 + 美妆爽肤水 160 条（共 320 条京东真实评论，其中全量参考答案由 `qwen4-max` 初标生成，并按转折、条件、对比、反讽与长文本复杂度每类目分层抽检 60 条高难样本进行人工复核）。
 
 | 品类 | 方案 | 综合 F1 | 证据 F1 | 原文定位率 | 升级救回 / HITL | P95 延迟 | 160 条成本 | 相对全量成本 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -94,6 +95,35 @@ flowchart LR
 
 </details>
 
+### 人工复核高难子集独立评测（120 条）
+
+为避免“强模型初标参考集、再由同模型跑分”带来的自评口径偏差，下面单独汇报每品类 60 条（共 120 条）**人工复核高难子集**上的切片指标（聚焦含转折、条件限定、竞品对比与长文本的难例）：
+
+| 品类（60 条高难子集） | 方案 | 综合 F1 | 精确率 / 召回率 | 证据 F1 | 字符边界 F1 | 原文定位率 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| 智能手环 (3C) | 全量强模型 (`qwen4-max`) | 94.9% | 92.7% / 97.1% | 89.5% | 84.6% | 100.0% |
+| 智能手环 (3C) | 级联路由 (`t=0.3`) | 92.0% | 90.7% / 93.3% | 87.3% | 82.4% | 100.0% |
+| 智能手环 (3C) | 级联路由 (`t=0.5`) | 85.7% | 85.7% / 85.7% | 78.7% | 73.5% | 100.0% |
+| 智能手环 (3C) | 级联路由 (`t=0.7`) | 83.7% | 90.1% / 78.1% | 74.8% | 66.1% | 100.0% |
+| 美妆爽肤水 | 全量强模型 (`qwen4-max`) | 92.8% | 92.5% / 93.1% | 90.1% | 84.5% | 100.0% |
+| 美妆爽肤水 | 级联路由 (`t=0.3`) | 93.7% | 93.1% / 94.2% | 91.2% | 85.0% | 100.0% |
+| 美妆爽肤水 | 级联路由 (`t=0.5`) | 91.7% | 90.9% / 92.5% | 86.2% | 80.9% | 100.0% |
+| 美妆爽肤水 | 级联路由 (`t=0.7`) | 86.4% | 90.5% / 82.7% | 80.7% | 73.5% | 100.0% |
+
+在高难子集上，复杂度路由器在 `t=0.7` 时仍把大部分真正复杂的样本分流给了强模型，因此高难子集的 F1 反而高于全量集（手环 83.7% 对比 77.0%，美妆 86.4% 对比 83.3%）；全量集上的主要掉点来自被分流到 `qwen-plus` 的中短评论召回率下降。
+
+## 深度技术文章
+
+- [为什么单条结构化抽取不用 ReAct，以及长上下文直出为什么会算错数](docs/articles/01-why-no-react-and-duckdb-grounding.md)
+- [级联路由阈值怎么选：基于 320 条真实评论与 120 条人工高难集的成本、延迟与 F1 权衡实测](docs/articles/02-cascade-routing-threshold-tradeoff.md)
+
+## 局限性与边界
+
+- **激进路由阈值的精度折损**：级联路由本质上是成本与召回率的权衡。在智能手环全量集上，`t=0.7` 虽然将成本降低 76.1%，但综合 F1 从 95.0% 下降至 77.0%（-18.0pp）；对召回敏感的场景应将阈值收紧至 `t=0.3`（手环 90.0%、美妆 93.0%）或直接使用全量强模型。
+- **原文定位率 100% 不等于语义判断正确**：硬合约校验只能保证 `quote` 逐字存在于原文且 `[start, end)` 精确对齐，杜绝编造引文；若模型截取了真实原句但将正负极性或归属对象判反，校验器无法自动拦截，仍依赖离线评测与人工抽检。
+- **参考答案存在初标锚定偏差**：320 条全量参考集由 `qwen4-max` 生成初标，120 条高难子集采用“模型初标 + 人工复核”而非从零双盲手标；因此全量强模型 93.6%–95.0% 的 F1 应理解为“相对复核参考集的对齐度”，而非绝对无偏上限。
+- **当前工程输入与聚合边界**：单条输入硬上限为 8,000 字符（超出需先切分再入库）；前置条件（`condition`）当前按原文精确字面分组统计，未在缺乏等价标注的情况下做自动同义词归并，以避免引入不可审计的语义合并误差。
+
 ## 快速开始
 
 ### 1. 安装依赖
@@ -102,13 +132,17 @@ flowchart LR
 pip install -r requirements.txt
 ```
 
-### 2. 启动 Web 工作台
+### 2. 启动 Web 工作台（本地或 Docker 一键启动）
 
 ```bash
+# 方式 A：本地启动
 uvicorn extract_agent.api.app:app --host 127.0.0.1 --port 8000
+
+# 方式 B：Docker 一键构建并启动（原生兼容 Hugging Face Spaces 7860 端口）
+docker compose up --build
 ```
 
-打开浏览器访问 `http://127.0.0.1:8000/ui/`：
+打开浏览器访问 `http://127.0.0.1:8000/ui/`（Docker 模式访问 `http://127.0.0.1:7860/`，根路径自动跳转至 `/ui/`）：
 - 无需配置 API Key 即可直接运行内置的 `demo`（完整对比与原文高亮）和 `demo_hitl`（在线人工复核与 Checkpoint 断点恢复）；
 - 上传自定义 `.jsonl` 评论并在 `.env` 中配置任意 OpenAI 兼容端点（阿里云百炼 / DeepSeek / 本地 vLLM），即可切换到真实 `llm` 模式；
 - 访问 `/docs` 查看 OpenAPI 接口文档，访问 `/metrics` 查看 Prometheus 业务指标。
@@ -131,13 +165,14 @@ python -m extract_agent.comparison run \
   --run-id demo-q01 \
   --output extract_agent_output/demo-q01
 
-# 3) 在自定义 Gold 数据集上运行消融与级联路由阈值扫描评测
+# 3) 在自定义 Gold 数据集上运行消融与级联路由阈值扫描评测（可选 --subset-ids 单独输出人工高难子集指标）
 python -m extract_agent.eval \
   --reviews <reviews.jsonl> \
   --gold <gold_facts.json> \
   --questions <eval_questions.json> \
   --mode all \
   --route-thresholds 0.3 0.5 0.7 \
+  --subset-ids <human_gold_facts.json> \
   --output extract_agent_output/eval_report
 
 # 4) Eval 驱动受控 Skill 自动优化（分层 train/val 切分 + 留出集防过拟合门禁）
@@ -149,11 +184,37 @@ python -m extract_agent.eval.skill_optimizer \
   --output extract_agent_output/skill_opt
 ```
 
+### 4. MCP Server 协议接入（Claude Desktop / Cursor / Antigravity）
+
+支持以标准 Model Context Protocol (MCP) 暴露 `check_facts_contract`、`run_grounded_analysis`、`resume_hitl_review` 3 个工具与 `extract://samples`、`extract://runs/{run_id}/report` 2 个资源：
+
+```bash
+# 本地 stdio 传输（默认）
+python -m extract_agent.mcp_server --transport stdio
+
+# 远程 Streamable HTTP 传输
+python -m extract_agent.mcp_server --transport streamable-http --host 127.0.0.1 --port 8001
+```
+
+在支持 MCP 的客户端配置中加入：
+
+```json
+{
+  "mcpServers": {
+    "extract-agent": {
+      "command": "python",
+      "args": ["-m", "extract_agent.mcp_server", "--transport", "stdio"]
+    }
+  }
+}
+```
+
 ## 目录结构
 
 ```text
 extract_agent/
 ├── comparison/         # Layer 2：LangGraph 工作流、原文合约、SQLite WAL 缓存、DuckDB 聚合
+├── mcp_server/         # 标准 MCP Server（FastMCP · stdio / Streamable HTTP）
 ├── agent/              # Layer 1：确定性单条抽取管线 (FastPathExecutor) + 增量反思器
 ├── llm_service/        # 统一双端点 LLM 调度、SkillLoader、指数重试与截断续写
 ├── skills/             # 纯 Markdown + YAML Skill 模板（发现 / 规划 / 抽取 / 自修复 / 反思）

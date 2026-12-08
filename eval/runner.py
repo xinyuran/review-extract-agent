@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 from ..comparison.analytics import compare_products
 from ..comparison.contracts import review_key, validate_facts, validate_reviews
@@ -16,6 +16,90 @@ from .metrics import (
     compute_review_level_metrics,
     summarize_cost_and_latency,
 )
+
+
+def load_subset_keys(subset_path: Path) -> Set[str]:
+    """Load review_key set from a JSON dict (e.g. human_gold_facts.json), JSON list, or line-delimited text file."""
+    text = subset_path.read_text(encoding="utf-8-sig").strip()
+    if not text:
+        return set()
+    if subset_path.suffix.lower() != ".json":
+        return {line.strip() for line in text.splitlines() if line.strip()}
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return {line.strip() for line in text.splitlines() if line.strip()}
+
+    if isinstance(parsed, dict):
+        return {str(k) for k in parsed.keys()}
+    if isinstance(parsed, list):
+        keys: Set[str] = set()
+        for item in parsed:
+            if isinstance(item, str) and item.strip():
+                keys.add(item.strip())
+            elif isinstance(item, (list, tuple)) and len(item) == 2:
+                keys.add(json.dumps([str(item[0]), str(item[1])], ensure_ascii=False))
+            elif isinstance(item, dict) and "product_id" in item and "review_id" in item:
+                keys.add(review_key(item))
+        return keys
+    raise ValueError(f"不支持的子集文件格式: {subset_path}")
+
+
+def evaluate_subset_predictions(
+    rows: List[dict],
+    gold_facts_by_key: Dict[str, List[dict]],
+    run_output: Dict[str, Any],
+    subset_keys: Iterable[str],
+) -> Dict[str, Any]:
+    """Evaluate predictions strictly on a review_key subset (e.g. human-verified hard subset)."""
+    key_set = set(subset_keys)
+    sub_rows = [row for row in rows if review_key(row) in key_set]
+    matched_keys = {review_key(row) for row in sub_rows}
+    sub_gold = {k: gold_facts_by_key[k] for k in matched_keys if k in gold_facts_by_key}
+    pred_by_key = run_output.get("pred_by_key", {})
+    sub_pred = {k: pred_by_key.get(k, []) for k in matched_keys}
+    raw_source = run_output.get("raw_pred_by_key", pred_by_key)
+    sub_raw = {k: raw_source.get(k, []) for k in matched_keys}
+
+    fact_m = compute_fact_metrics(sub_gold, sub_pred)
+    overlap_m = compute_evidence_overlap_metrics(sub_gold, sub_pred)
+    review_m = compute_review_level_metrics(sub_gold, sub_pred)
+    ground_m = compute_grounding_rate(sub_rows, sub_raw)
+    return {
+        "mode": run_output["mode"],
+        "subset_review_count": len(sub_rows),
+        "fact_metrics": {k: v for k, v in fact_m.items() if k != "error_cases"},
+        "evidence_overlap_metrics": {k: v for k, v in overlap_m.items() if k != "error_cases"},
+        "review_level_metrics": review_m,
+        "grounding": ground_m,
+    }
+
+
+def render_subset_markdown(
+    subset_results: List[Dict[str, Any]],
+    dataset_name: str,
+    subset_count: int,
+    label: str = "人工复核高难子集",
+) -> str:
+    lines = [
+        f"## {label}独立评测（{subset_count} 条）",
+        "",
+        f"- 来源评测集：`{dataset_name}`（仅统计 `{label}` 命中的 {subset_count} 条样本）",
+        "",
+        "| 方案 | Review-Level F1 | Evidence F1 | Span-IoU F1 | 漏抽率 | 原文定位率 |",
+        "| :--- | :---: | :---: | :---: | :---: | :---: |",
+    ]
+    for r in subset_results:
+        fm = r["fact_metrics"]
+        om = r.get("evidence_overlap_metrics", fm)
+        rm = r.get("review_level_metrics", fm)
+        gm = r["grounding"]
+        lines.append(
+            f"| `{r['mode']}` | {rm['f1']:.1%} | {om['f1']:.1%} | {fm['f1']:.1%} | "
+            f"{fm['missed_fact_rate']:.1%} | {gm['grounding_rate']:.1%} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
 
 
 def evaluate_predictions(
@@ -103,6 +187,8 @@ def run_ablation_suite(
     backend,
     *,
     route_thresholds: List[float] | None = None,
+    subset_keys: Optional[Iterable[str]] = None,
+    subset_label: str = "人工复核高难子集",
 ) -> Dict[str, Any]:
     rows = validate_reviews([
         json.loads(line)
@@ -135,18 +221,25 @@ def run_ablation_suite(
 
     output_dir.mkdir(parents=True, exist_ok=True)
     evaluated: List[Dict[str, Any]] = []
+    subset_evaluated: List[Dict[str, Any]] = []
+    subset_key_set = set(subset_keys) if subset_keys is not None else None
+
+    def _record(out: Dict[str, Any]) -> None:
+        evaluated.append(evaluate_predictions(rows, gold_facts_by_key, gold_groups, out))
+        if subset_key_set is not None:
+            subset_evaluated.append(evaluate_subset_predictions(rows, gold_facts_by_key, out, subset_key_set))
 
     if "direct" in modes:
         out = run_direct_long_context(rows, question, aspects, backend.service)
-        evaluated.append(evaluate_predictions(rows, gold_facts_by_key, gold_groups, out))
+        _record(out)
     if "single_pass" in modes:
         out = run_single_pass_pipeline(rows, product_ids, aspects, backend)
-        evaluated.append(evaluate_predictions(rows, gold_facts_by_key, gold_groups, out))
+        _record(out)
     if "ours" in modes:
         out = run_grounded_agent(
             rows, question, product_ids, aspects, backend, output_dir / "runs", f"eval-{question_spec['id']}"
         )
-        evaluated.append(evaluate_predictions(rows, gold_facts_by_key, gold_groups, out))
+        _record(out)
     if "cascade" in modes:
         thresholds = route_thresholds or [0.5]
         for th in thresholds:
@@ -162,9 +255,20 @@ def run_ablation_suite(
                 enable_cascade=True,
                 route_threshold=th,
             )
-            evaluated.append(evaluate_predictions(rows, gold_facts_by_key, gold_groups, out))
+            _record(out)
 
     report_md = render_ablation_markdown(evaluated, reviews_path.name, len(rows))
+    if subset_key_set is not None and subset_evaluated:
+        subset_count = subset_evaluated[0]["subset_review_count"]
+        report_md = report_md + "\n" + render_subset_markdown(
+            subset_evaluated, reviews_path.name, subset_count, label=subset_label
+        )
+        (output_dir / "subset_metrics.json").write_text(
+            json.dumps(subset_evaluated, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
     (output_dir / "ablation_report.md").write_text(report_md, encoding="utf-8")
     (output_dir / "metrics.json").write_text(json.dumps(evaluated, ensure_ascii=False, indent=2), encoding="utf-8")
-    return {"results": evaluated, "report_md": report_md}
+    result: Dict[str, Any] = {"results": evaluated, "report_md": report_md}
+    if subset_key_set is not None:
+        result["subset_results"] = subset_evaluated
+    return result

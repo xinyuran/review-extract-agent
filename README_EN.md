@@ -4,13 +4,14 @@
 
 Structured extraction and multi-product comparison for Chinese e-commerce reviews. DuckDB handles all aggregations deterministically to avoid counting errors, every claim maps back to exact character offsets in the source review, and runs can pause and resume from checkpoints.
 
+[![Live Demo](https://img.shields.io/badge/🤗%20Live%20Demo-HF%20Spaces-FFD21E.svg)](https://huggingface.co/spaces/xinyuran/extract-agent-demo)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C.svg)](https://github.com/langchain-ai/langgraph)
 [![DuckDB](https://img.shields.io/badge/Analytics-DuckDB-FFF000.svg)](https://duckdb.org/)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI%20%2B%20SSE-009688.svg)](https://fastapi.tiangolo.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-[简体中文](README.md) | English
+[简体中文](README.md) | English · [Live Interactive Demo (Zero-Key + BYOK)](https://huggingface.co/spaces/xinyuran/extract-agent-demo)
 
 </div>
 
@@ -77,9 +78,9 @@ Across smart bands and facial toners, combining JSON Schema constrained decoding
 Across all 1,280 end-to-end extractions, 0 reviews fell through to HITL and 18 of 18 fast-tier contract failures (100%) were recovered after escalating to `qwen4-max`. On smart bands, the `t=0.7` cascade beats the single-model `qwen-plus` baseline in both F1 (77.0% vs. 73.6%) and cost (¥0.2126 vs. ¥0.240). For higher accuracy, lowering the threshold to `t=0.3` keeps F1 at 90.0% on smart bands and 93.0% on toners while still reducing P95 latency by 37% to 51%.
 
 <details>
-<summary>Full 8-run threshold sweep</summary>
+<summary>Full 8-run threshold sweep (320-review full reference set)</summary>
 
-Evaluated on 160 smart-band reviews and 160 facial-toner reviews from JD.com (320 total, with 60 hard samples per category verified by human review).
+Evaluated on 160 smart-band reviews and 160 facial-toner reviews from JD.com (320 total; reference labels were pre-annotated with `qwen4-max`, with 60 high-complexity samples per category stratified by contrast, conditions, comparisons, sarcasm, and length verified by human review).
 
 | Category | Setup | Overall F1 | Evidence F1 | Span Grounding | Escalated / HITL | P95 Latency | Cost (160 reviews) | vs. Full Strong |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -94,6 +95,35 @@ Evaluated on 160 smart-band reviews and 160 facial-toner reviews from JD.com (32
 
 </details>
 
+### Human-verified hard subset evaluation (120 reviews)
+
+To address self-evaluation bias from scoring `qwen4-max` against a reference set pre-annotated by the same model, the table below reports sliced metrics strictly on the **120 human-verified hard reviews** (60 per category, focused on contrast, conditional caveats, cross-product comparisons, and long text):
+
+| Category (60 hard reviews) | Setup | Overall F1 | Precision / Recall | Evidence F1 | Span-IoU F1 | Span Grounding |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| Smart Band (3C) | Full Strong (`qwen4-max`) | 94.9% | 92.7% / 97.1% | 89.5% | 84.6% | 100.0% |
+| Smart Band (3C) | Model Cascade (`t=0.3`) | 92.0% | 90.7% / 93.3% | 87.3% | 82.4% | 100.0% |
+| Smart Band (3C) | Model Cascade (`t=0.5`) | 85.7% | 85.7% / 85.7% | 78.7% | 73.5% | 100.0% |
+| Smart Band (3C) | Model Cascade (`t=0.7`) | 83.7% | 90.1% / 78.1% | 74.8% | 66.1% | 100.0% |
+| Facial Toner | Full Strong (`qwen4-max`) | 92.8% | 92.5% / 93.1% | 90.1% | 84.5% | 100.0% |
+| Facial Toner | Model Cascade (`t=0.3`) | 93.7% | 93.1% / 94.2% | 91.2% | 85.0% | 100.0% |
+| Facial Toner | Model Cascade (`t=0.5`) | 91.7% | 90.9% / 92.5% | 86.2% | 80.9% | 100.0% |
+| Facial Toner | Model Cascade (`t=0.7`) | 86.4% | 90.5% / 82.7% | 80.7% | 73.5% | 100.0% |
+
+Even at `t=0.7`, the complexity router still directs most genuinely hard reviews to the strong tier, so F1 on the hard subset holds up better than on the full set (83.7% vs. 77.0% on smart bands; 86.4% vs. 83.3% on toners). Most of the full-set F1 drop comes from lower recall on medium/short reviews routed to `qwen-plus`.
+
+## Technical Deep-Dives
+
+- [Why Single-Review Extraction Avoids ReAct, and Why Long-Context Prompting Miscounts (CN)](docs/articles/01-why-no-react-and-duckdb-grounding.md)
+- [Choosing Model Cascade Thresholds: Cost, Latency, and F1 Trade-offs on 320 Real Reviews and 120 Human-Verified Hard Samples (CN)](docs/articles/02-cascade-routing-threshold-tradeoff.md)
+
+## Limitations
+
+- **Accuracy–cost trade-off at aggressive routing thresholds**: On the full smart-band set, `t=0.7` cuts cost by 76.1% but drops overall F1 from 95.0% to 77.0% (-18.0pp). Recall-sensitive workloads should tighten the threshold to `t=0.3` (90.0% on smart bands, 93.0% on toners) or run full strong-tier extraction.
+- **100% span grounding does not guarantee semantic correctness**: The hard contract guarantees every `quote` exists verbatim at `[start, end)` and eliminates fabricated citations, but it cannot automatically catch semantic errors where a real quote is assigned the wrong polarity or target entity; offline evaluation and human spot-checks remain necessary.
+- **Pre-annotation anchoring bias in reference labels**: The 320-review full reference set was pre-annotated by `qwen4-max`, and the 120-review hard subset followed a "model pre-annotation + human verification" workflow rather than blind from-scratch double annotation. Consequently, the 93.6%–95.0% full-strong F1 should be read as agreement with the verified reference set rather than an unbiased absolute ceiling.
+- **Current input and aggregation boundaries**: Single-review input is capped at 8,000 characters (longer documents must be chunked before ingestion). Extracted `condition` values are grouped literally in SQL without unsupervised synonym merging, avoiding unauditable semantic collapses.
+
 ## Quick start
 
 ### 1. Install dependencies
@@ -102,13 +132,17 @@ Evaluated on 160 smart-band reviews and 160 facial-toner reviews from JD.com (32
 pip install -r requirements.txt
 ```
 
-### 2. Start the Web UI
+### 2. Start the Web UI (local or one-command Docker)
 
 ```bash
+# Option A: run locally
 uvicorn extract_agent.api.app:app --host 127.0.0.1 --port 8000
+
+# Option B: one-command Docker build & run (natively compatible with Hugging Face Spaces port 7860)
+docker compose up --build
 ```
 
-Open `http://127.0.0.1:8000/ui/` in your browser:
+Open `http://127.0.0.1:8000/ui/` in your browser (or `http://127.0.0.1:7860/` in Docker; `/` redirects to `/ui/`):
 - Run the built-in `demo` (comparison table and quote highlighting) or `demo_hitl` (human review and checkpoint resume) without an API key.
 - Upload a custom `.jsonl` file and configure any OpenAI-compatible endpoint in `.env` (Alibaba Bailian, DeepSeek, or local vLLM) to switch to live `llm` mode.
 - Visit `/docs` for OpenAPI documentation and `/metrics` for Prometheus metrics.
@@ -131,13 +165,14 @@ python -m extract_agent.comparison run \
   --run-id demo-q01 \
   --output extract_agent_output/demo-q01
 
-# 3) Run ablation and cascade routing threshold sweep on a custom gold dataset
+# 3) Run ablation and cascade routing threshold sweep on a custom gold dataset (optional --subset-ids for a human-verified subset)
 python -m extract_agent.eval \
   --reviews <reviews.jsonl> \
   --gold <gold_facts.json> \
   --questions <eval_questions.json> \
   --mode all \
   --route-thresholds 0.3 0.5 0.7 \
+  --subset-ids <human_gold_facts.json> \
   --output extract_agent_output/eval_report
 
 # 4) Eval-driven skill optimization (stratified train/val split + holdout overfitting gate)
@@ -149,11 +184,37 @@ python -m extract_agent.eval.skill_optimizer \
   --output extract_agent_output/skill_opt
 ```
 
+### 4. MCP Server integration (Claude Desktop / Cursor / Antigravity)
+
+Exposes 3 MCP tools (`check_facts_contract`, `run_grounded_analysis`, `resume_hitl_review`) and 2 resources (`extract://samples`, `extract://runs/{run_id}/report`) via the standard Model Context Protocol:
+
+```bash
+# Local stdio transport (default)
+python -m extract_agent.mcp_server --transport stdio
+
+# Remote Streamable HTTP transport
+python -m extract_agent.mcp_server --transport streamable-http --host 127.0.0.1 --port 8001
+```
+
+Client `mcpServers` configuration example:
+
+```json
+{
+  "mcpServers": {
+    "extract-agent": {
+      "command": "python",
+      "args": ["-m", "extract_agent.mcp_server", "--transport", "stdio"]
+    }
+  }
+}
+```
+
 ## Project structure
 
 ```text
 extract_agent/
 ├── comparison/         # Layer 2: LangGraph workflow, span contract, SQLite WAL cache, DuckDB aggregation
+├── mcp_server/         # Standard MCP Server (FastMCP · stdio / Streamable HTTP)
 ├── agent/              # Layer 1: deterministic single-review pipeline (FastPathExecutor) + reflector
 ├── llm_service/        # Dual-endpoint LLM router, SkillLoader, exponential retry, truncation continuation
 ├── skills/             # Markdown + YAML skill templates (discovery / planning / extraction / repair / reflection)

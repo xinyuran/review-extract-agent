@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import make_asgi_app
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -55,7 +56,7 @@ class TraceIDMiddleware(BaseHTTPMiddleware):
 # ---------------------------------------------------------------------------
 
 _API_KEY = os.getenv("API_KEY", "").strip()
-_AUTH_SKIP_PATHS = {"/health", "/docs", "/redoc", "/openapi.json"}
+_AUTH_SKIP_PATHS = {"/", "/health", "/docs", "/redoc", "/openapi.json"}
 
 
 class APIKeyMiddleware(BaseHTTPMiddleware):
@@ -180,3 +181,9 @@ app.include_router(compare_router)
 _WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 if _WEB_DIR.exists():
     app.mount("/ui", StaticFiles(directory=str(_WEB_DIR), html=True), name="ui")
+
+
+@app.get("/", include_in_schema=False)
+async def root_redirect():
+    """Redirect root URL directly to the interactive Web UI (HF Spaces / Docker friendly)."""
+    return RedirectResponse(url="/ui/")
