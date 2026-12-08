@@ -1,8 +1,8 @@
 <div align="center">
 
-# Extract Agent · 可验证中文电商评论分析引擎
+# Extract Agent
 
-**面向真实中文电商评论的结构化抽取与多商品决策分析系统 — 零数字幻觉、100% 原文字符级溯源、可断点续跑。**
+面向中文电商评论的结构化抽取与多商品对比分析工具。所有统计由 DuckDB 参数化聚合完成以避免模型算错，每条结论按字符偏移溯源到原文，支持断点续跑。
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](https://www.python.org/)
 [![LangGraph](https://img.shields.io/badge/Orchestration-LangGraph-1C3C3C.svg)](https://github.com/langchain-ai/langgraph)
@@ -12,76 +12,87 @@
 
 </div>
 
----
+## 效果预览
 
-## 为什么做这个架构？
-
-直接把上百条商品评论塞进大模型做对比分析，往往会遇到三大生产痛点：**长输出截断崩溃、统计数字幻觉（数错/重复计数）、以及编造原文引用**。而把单条评论的固定清洗抽取流程硬包成 ReAct Agent，又会白白增加 3–5 倍 Token 成本与延迟。
-
-**Extract Agent** 采用克制的双层架构边界：
-- **Layer 1（单条评论确定性管线）**：`FastPathExecutor + ResultReflector`，按确定性 DAG 快速完成单条评论抽取与增量补抽；
-- **Layer 2（多评论决策分析引擎）**：基于 **LangGraph + SQLite Checkpoint + DuckDB**，将动态方面发现、原文 Unicode 偏移 `[start, end)` 硬校验、二级纠错（定向 Self-Repair → 人工复核 HITL）与参数化确定性聚合融为一体。
-
----
-
-## 全景架构导览
-
-```mermaid
-flowchart TD
-    U["用户开放问题 + 多条商品评论 (JSONL)"] --> P["Agent Planner · 范围规划"]
-    P -->|"开放维度"| D["Dynamic Aspect Discovery<br/>(分层抽样归纳 1-8 个业务方面)"]
-    D --> RT["Model Cascade Router (v3)<br/>(复杂度分流: Fast vs Strong 档)"]
-    P -->|"显式维度"| RT
-    RT --> E["Constrained Decoding + 分批并发抽取<br/>(JSON Schema 约束 + SQLite WAL 增量缓存)"]
-    E --> V{"原文字符偏移 [start, end) 硬校验<br/>quote 唯一 · opinion/condition 逐字包含"}
-    V -->|"校验通过"| DB["DuckDB 内存参数化聚合<br/>(模型严禁生成 SQL · 零数字幻觉)"]
-    V -->|"校验失败"| R["Tier-1: 定向 Self-Repair<br/>(Fast 失败自动升级 Strong · 最多 2 轮)"]
-    R -->|"修复成功"| DB
-    R -->|"仍失败"| H["Tier-2: LangGraph Interrupt (HITL)<br/>(SQLite Checkpoint 挂起 · 在线修正/排除)"]
-    H -->|"Command(resume)"| DB
-    DB --> UI["FastAPI SSE 实时流 + 可交互原文高亮工作台"]
-```
-
-### 交互式 Web 工作台演示
-
-点击对比表格中任意数字，右侧面板按 Unicode 码点 `[start, end)` 精确高亮对应原文证据与触发条件：
+点击对比表格中的任意数字，右侧面板按 Unicode 字符偏移 `[start, end)` 高亮对应的原文证据与触发条件：
 
 ![Web UI 交互演示](imgs/web_ui_demo.png)
 
----
+## 双层架构与执行流程
 
-## 消融实验与工程实证
+直接把上百条商品评论塞进大模型做对比分析，常见问题是长输出被截断、统计数字算错或重复计数、以及编造原文引用。如果把单条评论的固定抽取流程也包成 ReAct Agent，又会多出 3 到 5 倍的 Token 开销和延迟。
 
-在 **160 条分层抽样的真实中文电商评论**（智能手环双竞品，覆盖长难句、正负混合、条件触发、旧款对比、反讽与水评；以 `qwen4-max` 深度思考模式产出并通过 100% 合约校验的 280 条事实作为参考集）上，使用 `qwen-plus` 对比了三种架构：
+Extract Agent 因此拆成两层：
 
-| 架构方案 | 有效输出完成度 | 原文定位合规率 | 自修复 / 拦截机制 | Fact Recall 增益 | P95 延迟 | 估算成本 (160条) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Direct Long-Context**（长上下文直出） | 截断失败 (`length`) | — | 无 | 0.0%（统计格全错，MAE=12.1） | 191.6s | ¥0.050 |
-| **Single-Pass Pipeline**（单轮固定管线） | 96.3%（静默丢弃 6 条） | 96.6% | 无 | 基准（Strict Recall 33.6%） | 7.22s | ¥0.215 |
-| **Grounded Agent v2（本引擎）** | **100% 可控**（仅 1 条进 HITL） | **100.0%（硬保证）** | **自修复救回 6/9 (66.7%)** | **+7.1pp（相对 +21.1%）** | **6.89s** | ¥0.240 |
+- Layer 1 负责单条评论抽取。通过 `FastPathExecutor + ResultReflector` 按确定性 DAG 执行抽取和增量补抽，不引入 Agent 循环。
+- Layer 2 负责多评论对比分析。基于 LangGraph、SQLite Checkpoint 和 DuckDB，串联动态维度归纳、原文字符偏移硬校验、自动修复与人工复核（HITL）以及参数化聚合统计。
 
-> **口径补充**：在同份真实评测集上，`Grounded Agent v2` 的 **Review-Level Aspect Detection F1 达 76.4%（Precision 85.6%）**、**Review-Level `(aspect, polarity, target)` F1 达 73.6%（Precision 82.6%）**、**Evidence-Overlap Fact F1 达 69.1%（Precision 79.5%）**；在极严苛的字符边界 `Span-IoU ≥ 0.5` 口径下为 `46.1%`（较 Single-Pass `40.7%` 提升 `+5.4pp`）。上述数据来自本地脱敏评测集（原始电商评论未上传仓库），可通过 `python -m extract_agent.eval` 在任意自定义数据集上完整复现。
+```mermaid
+flowchart LR
+    A["1. 评论输入与规划<br/>用户问题 + JSONL 评论<br/>自动归纳分析维度"] --> B["2. 大小模型分级抽取<br/>按复杂度分流 Fast / Strong<br/>JSON Schema 约束输出"]
+    B --> C["3. 原文校验与自修复<br/>Unicode 字符偏移硬校验<br/>失败升级强模型或进 HITL"]
+    C --> D["4. 确定性统计与溯源<br/>DuckDB 参数化聚合<br/>点击数字高亮对应原文"]
 
-### v3 跨品类实测：Constrained Decoding + Model Cascade 帕累托前沿
+    style A fill:#e8f4fd,stroke:#4a90d9,color:#1a1a1a
+    style B fill:#fef6e4,stroke:#e09f3e,color:#1a1a1a
+    style C fill:#fdecea,stroke:#d9534f,color:#1a1a1a
+    style D fill:#e8f8f0,stroke:#3c9d6e,color:#1a1a1a
+```
 
-在 **2 个跨品类真实京东评测集**（**智能手环 160 条** + **美妆爽肤水 160 条**，共 320 条评论，每类目分层抽检 60 条高难样本人工复核校验通过）上，测试 **Constrained Decoding (`json_schema` auto)** + **Model Cascade（`qwen-plus` Fast → `qwen4-max` Strong 失败自动升级）** 的 Cost–F1–Latency 帕累托前沿：
+## 评测结果
 
-| 品类 | 方案 | Review-Level F1 | Evidence F1 | 原文定位率 | 升级救回 / HITL | P95 延迟 | 估算成本 (160条) | 相对全量成本 |
+### 架构消融对比（160 条智能手环真实评论）
+
+使用 `qwen-plus` 对比三种架构：相比直接把评论全塞给大模型，本方案避免了输出截断和统计算错；相比单轮固定管线，原文定位率从 96.6% 提升到 100.0%，事实召回率相对提升 21.1%。
+
+| 方案 | 有效完成度 | 原文定位率 | 事实召回增益 | P95 延迟 | 160 条成本 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 长上下文直出 | 截断失败 | - | 0.0%（统计全错） | 191.6s | ¥0.050 |
+| 单轮固定管线 | 96.3%（丢弃 6 条） | 96.6% | 基准 | 7.22s | ¥0.215 |
+| 本方案（单模型校验与自修复） | 100%（仅 1 条进 HITL） | 100.0% | +7.1pp（相对 +21.1%） | 6.89s | ¥0.240 |
+
+<details>
+<summary>展开查看评测集说明与细粒度指标口径</summary>
+
+- 评测集包含 160 条分层抽样的真实中文电商评论（智能手环双竞品，覆盖长难句、正负混合、条件触发、旧款对比、反讽与水评），参考集为 `qwen4-max` 深度思考模式产出并通过 100% 合约校验的 280 条事实。
+- 长上下文直出因超出输出长度截断（`length`），统计单元格平均绝对误差 MAE=12.1；单轮固定管线静默丢弃 6 条，Strict Recall 基准为 33.6%；本方案通过自修复救回 6/9 (66.7%) 失败样本。
+- 在同份评测集上，本方案的 Review-Level Aspect Detection F1 为 76.4%（Precision 85.6%），`(aspect, polarity, target)` 综合 F1 为 73.6%（Precision 82.6%），Evidence-Overlap Fact F1 为 69.1%（Precision 79.5%）；在 `Span-IoU ≥ 0.5` 的字符边界口径下为 46.1%（较单轮管线 40.7% 提升 +5.4pp）。
+- 原始脱敏评测集未上传仓库，可通过 `python -m extract_agent.eval` 在任意自定义数据集上复现上述实验。
+
+</details>
+
+### 跨品类级联路由实测（320 条京东真实评论）
+
+在智能手环与美妆爽肤水两个品类上，采用 JSON Schema 约束输出与大小模型级联路由（`qwen-plus` 失败时自动升级 `qwen4-max`），在保持 100.0% 原文定位率且 0 条进入人工介入的前提下，最高可将成本降低 56% 到 76%、P95 延迟降低 44% 到 50%。
+
+| 品类 | 方案 | 综合 F1 | 原文定位率 | P95 延迟 | 160 条成本 |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| 智能手环 (3C) | 全量强模型 (`qwen4-max`) | 95.0% | 100.0% | 33.1s | ¥0.8910 |
+| 智能手环 (3C) | 级联路由 (`t=0.7`) | 77.0% | 100.0% | 16.5s (-50%) | ¥0.2126 (-76.1%) |
+| 美妆爽肤水 | 全量强模型 (`qwen4-max`) | 93.6% | 100.0% | 31.7s | ¥1.0571 |
+| 美妆爽肤水 | 级联路由 (`t=0.7`) | 83.3% | 100.0% | 17.7s (-44%) | ¥0.4615 (-56.3%) |
+
+1,280 次跨品类端到端抽取全程 0 条掉入 HITL，Fast 档合约失败升级强模型后 18/18 (100%) 全部救回；在智能手环上，`t=0.7` 级联档的 F1（77.0%）高于单模型全量 `qwen-plus`（73.6%）且成本更低（¥0.2126 对比 ¥0.240）。若追求更高精度，可将路由阈值调至 `t=0.3`（手环 F1 90.0%、美妆 F1 93.0%，P95 延迟仍降低 37% 到 51%）。
+
+<details>
+<summary>展开查看完整 8 组阈值扫描数据</summary>
+
+评测集为智能手环 160 条 + 美妆爽肤水 160 条（共 320 条京东真实评论，每类目分层抽检 60 条高难样本人工复核通过）。
+
+| 品类 | 方案 | 综合 F1 | 证据 F1 | 原文定位率 | 升级救回 / HITL | P95 延迟 | 160 条成本 | 相对全量成本 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **智能手环 (3C)** | Full Strong (`qwen4-max`) | **95.0%** | **90.4%** | **100.0%** | 0/0 · HITL=0 | 33.1s | ¥0.8910 | 基准 |
-| **智能手环 (3C)** | Cascade `t=0.3` (Fast 54 / Strong 106) | **90.0%** | **84.8%** | **100.0%** | **1/1 (100%)** · 0 | **16.1s (-51%)** | ¥0.7000 | **-21.4%** |
-| **智能手环 (3C)** | Cascade `t=0.5` (Fast 118 / Strong 42) | 81.0% | 70.8% | **100.0%** | **5/5 (100%)** · 0 | 27.9s | ¥0.3780 | **-57.6%** |
-| **智能手环 (3C)** | Cascade `t=0.7` (Fast 148 / Strong 12) | 77.0% | 65.3% | **100.0%** | **8/8 (100%)** · 0 | **16.5s (-50%)** | **¥0.2126** | **-76.1%** |
-| **美妆爽肤水** | Full Strong (`qwen4-max`) | **93.6%** | **91.8%** | **100.0%** | 0/0 · HITL=0 | 31.7s | ¥1.0571 | 基准 |
-| **美妆爽肤水** | Cascade `t=0.3` (Fast 32 / Strong 128) | **93.0%** | **90.3%** | **100.0%** | 0/0 · HITL=0 | **19.9s (-37%)** | ¥0.9530 | **-9.8%** |
-| **美妆爽肤水** | Cascade `t=0.5` (Fast 79 / Strong 81) | **87.9%** | **80.5%** | **100.0%** | 0/0 · HITL=0 | 20.9s (-34%) | ¥0.7018 | **-33.6%** |
-| **美妆爽肤水** | Cascade `t=0.7` (Fast 120 / Strong 40) | 83.3% | 76.4% | **100.0%** | **4/4 (100%)** · 0 | **17.7s (-44%)** | **¥0.4615** | **-56.3%** |
+| 智能手环 (3C) | 全量强模型 (`qwen4-max`) | 95.0% | 90.4% | 100.0% | 0/0 · HITL=0 | 33.1s | ¥0.8910 | 基准 |
+| 智能手环 (3C) | 级联 `t=0.3` (Fast 54 / Strong 106) | 90.0% | 84.8% | 100.0% | 1/1 (100%) · 0 | 16.1s (-51%) | ¥0.7000 | -21.4% |
+| 智能手环 (3C) | 级联 `t=0.5` (Fast 118 / Strong 42) | 81.0% | 70.8% | 100.0% | 5/5 (100%) · 0 | 27.9s | ¥0.3780 | -57.6% |
+| 智能手环 (3C) | 级联 `t=0.7` (Fast 148 / Strong 12) | 77.0% | 65.3% | 100.0% | 8/8 (100%) · 0 | 16.5s (-50%) | ¥0.2126 | -76.1% |
+| 美妆爽肤水 | 全量强模型 (`qwen4-max`) | 93.6% | 91.8% | 100.0% | 0/0 · HITL=0 | 31.7s | ¥1.0571 | 基准 |
+| 美妆爽肤水 | 级联 `t=0.3` (Fast 32 / Strong 128) | 93.0% | 90.3% | 100.0% | 0/0 · HITL=0 | 19.9s (-37%) | ¥0.9530 | -9.8% |
+| 美妆爽肤水 | 级联 `t=0.5` (Fast 79 / Strong 81) | 87.9% | 80.5% | 100.0% | 0/0 · HITL=0 | 20.9s (-34%) | ¥0.7018 | -33.6% |
+| 美妆爽肤水 | 级联 `t=0.7` (Fast 120 / Strong 40) | 83.3% | 76.4% | 100.0% | 4/4 (100%) · 0 | 17.7s (-44%) | ¥0.4615 | -56.3% |
 
-> **关键结论**：① **1,280 次跨品类端到端抽取全程 0 条掉入 HITL、100.0% 原文定位合规**，所有 Fast 档合约失败经升级 `qwen4-max` **18/18 (100%) 全部救回**；② 在智能手环上，`Cascade(t=0.7)` 较原 v2 全量 `qwen-plus`（F1 73.6% / ¥0.240）精度高出 **+3.4pp** 且成本更低（¥0.2126）；③ 在美妆爽肤水上，`Cascade(t=0.3)` 几乎零精度损失（93.6% → 93.0%）即可将 P95 延迟降低 **37%**，`Cascade(t=0.7)` 将成本直降 **56.3%**。
+</details>
 
----
-
-## 30 秒快速开始
+## 快速开始
 
 ### 1. 安装依赖
 
@@ -89,15 +100,15 @@ flowchart TD
 pip install -r requirements.txt
 ```
 
-### 2. 启动交互式 Web 工作台（零成本内置演示）
+### 2. 启动 Web 工作台
 
 ```bash
 uvicorn extract_agent.api.app:app --host 127.0.0.1 --port 8000
 ```
 
 打开浏览器访问 `http://127.0.0.1:8000/ui/`：
-- 无需配置 API Key 即可一键运行内置 `demo`（完整对比与原文高亮）和 `demo_hitl`（在线人工复核与 Checkpoint 断点恢复）；
-- 上传自定义 `.jsonl` 评论并在 `.env` 中配置任意 OpenAI 兼容端点（阿里云百炼 / DeepSeek / 本地 vLLM）即可切至真实 `llm` 模式；
+- 无需配置 API Key 即可直接运行内置的 `demo`（完整对比与原文高亮）和 `demo_hitl`（在线人工复核与 Checkpoint 断点恢复）；
+- 上传自定义 `.jsonl` 评论并在 `.env` 中配置任意 OpenAI 兼容端点（阿里云百炼 / DeepSeek / 本地 vLLM），即可切换到真实 `llm` 模式；
 - 访问 `/docs` 查看 OpenAPI 接口文档，访问 `/metrics` 查看 Prometheus 业务指标。
 
 ### 3. CLI 命令行与评测入口
@@ -135,18 +146,6 @@ python -m extract_agent.eval.skill_optimizer \
   --questions <eval_questions.json> \
   --output extract_agent_output/skill_opt
 ```
-
----
-
-## 架构决策记录（ADR）与 v3 演进文档
-
-- [ADR-001：为什么禁止 LLM 生成 SQL，改用 DuckDB 参数化聚合](docs/adr/001-deterministic-duckdb-over-text2sql.md)
-- [ADR-002：为什么 Layer 1 放弃 ReAct，只在 Layer 2 使用 LangGraph](docs/adr/002-two-layer-boundary-and-no-react-fastpath.md)
-- [ADR-003：Unicode `[start, end)` 硬校验 + Constrained Decoding + 二级纠错恢复](docs/adr/003-unicode-span-contract-and-two-tier-recovery.md)
-- [ADR-004：大小模型级联路由（Model Cascade）与 Eval 驱动受控 Skill 优化](docs/adr/004-model-cascade-and-eval-driven-skills.md)
-- [Extract Agent v3 总体与分阶段执行计划](docs/plans/v3/README.md)
-
----
 
 ## 目录结构
 
