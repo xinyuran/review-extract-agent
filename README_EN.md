@@ -97,7 +97,7 @@ Evaluated on 160 smart-band reviews and 160 facial-toner reviews from JD.com (32
 
 ### Human-verified hard subset evaluation (120 reviews)
 
-To address self-evaluation bias from scoring `qwen4-max` against a reference set pre-annotated by the same model, the table below reports sliced metrics strictly on the **120 human-verified hard reviews** (60 per category, focused on contrast, conditional caveats, cross-product comparisons, and long text):
+Scoring `qwen4-max` against a 320-review set pre-annotated by the same model introduces self-evaluation bias. Sliced metrics on the 120 human-verified hard reviews (60 per category, covering contrast, conditional caveats, cross-product comparisons, and long text):
 
 | Category (60 hard reviews) | Setup | Overall F1 | Precision / Recall | Evidence F1 | Span-IoU F1 | Span Grounding |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |
@@ -110,19 +110,14 @@ To address self-evaluation bias from scoring `qwen4-max` against a reference set
 | Facial Toner | Model Cascade (`t=0.5`) | 91.7% | 90.9% / 92.5% | 86.2% | 80.9% | 100.0% |
 | Facial Toner | Model Cascade (`t=0.7`) | 86.4% | 90.5% / 82.7% | 80.7% | 73.5% | 100.0% |
 
-Even at `t=0.7`, the complexity router still directs most genuinely hard reviews to the strong tier, so F1 on the hard subset holds up better than on the full set (83.7% vs. 77.0% on smart bands; 86.4% vs. 83.3% on toners). Most of the full-set F1 drop comes from lower recall on medium/short reviews routed to `qwen-plus`.
-
-## Technical Deep-Dives
-
-- [Why Single-Review Extraction Avoids ReAct, and Why Long-Context Prompting Miscounts (CN)](docs/articles/01-why-no-react-and-duckdb-grounding.md)
-- [Choosing Model Cascade Thresholds: Cost, Latency, and F1 Trade-offs on 320 Real Reviews and 120 Human-Verified Hard Samples (CN)](docs/articles/02-cascade-routing-threshold-tradeoff.md)
+At `t=0.7`, the complexity router still sends most genuinely hard reviews to the strong tier, so F1 on the hard subset stays higher than on the full set (83.7% vs. 77.0% on smart bands; 86.4% vs. 83.3% on toners). Most of the full-set F1 drop comes from lower recall on medium and short reviews routed to `qwen-plus`.
 
 ## Limitations
 
-- **Accuracy–cost trade-off at aggressive routing thresholds**: On the full smart-band set, `t=0.7` cuts cost by 76.1% but drops overall F1 from 95.0% to 77.0% (-18.0pp). Recall-sensitive workloads should tighten the threshold to `t=0.3` (90.0% on smart bands, 93.0% on toners) or run full strong-tier extraction.
-- **100% span grounding does not guarantee semantic correctness**: The hard contract guarantees every `quote` exists verbatim at `[start, end)` and eliminates fabricated citations, but it cannot automatically catch semantic errors where a real quote is assigned the wrong polarity or target entity; offline evaluation and human spot-checks remain necessary.
-- **Pre-annotation anchoring bias in reference labels**: The 320-review full reference set was pre-annotated by `qwen4-max`, and the 120-review hard subset followed a "model pre-annotation + human verification" workflow rather than blind from-scratch double annotation. Consequently, the 93.6%–95.0% full-strong F1 should be read as agreement with the verified reference set rather than an unbiased absolute ceiling.
-- **Current input and aggregation boundaries**: Single-review input is capped at 8,000 characters (longer documents must be chunked before ingestion). Extracted `condition` values are grouped literally in SQL without unsupervised synonym merging, avoiding unauditable semantic collapses.
+- Aggressive routing thresholds trade recall for cost. On the full smart-band set, `t=0.7` cuts cost by 76.1% but drops overall F1 from 95.0% to 77.0% (-18.0pp). Recall-sensitive workloads should tighten the threshold to `t=0.3` (90.0% on smart bands, 93.0% on toners) or run full strong-tier extraction.
+- 100% span grounding verifies that every `quote` exists verbatim at `[start, end)` and stops fabricated citations, but it cannot catch semantic errors when a real quote gets the wrong polarity or target entity. Offline evaluation and human spot-checks are still required.
+- Reference labels carry pre-annotation anchoring bias. The 320-review set was pre-annotated by `qwen4-max`, and the 120-review hard subset went through model pre-annotation plus human verification, without blind from-scratch double annotation. The 93.6% to 95.0% full-strong F1 measures agreement with that verified reference set.
+- Single-review input is capped at 8,000 characters, so longer documents must be chunked first. Extracted `condition` values are grouped literally in SQL without unsupervised synonym merging, so unverified semantic merges do not affect counts.
 
 ## Quick start
 
